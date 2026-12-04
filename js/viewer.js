@@ -33,6 +33,7 @@
 
   let currentPdfDoc = null;
   let totalPages = 1;
+  let fitMode = 'page'; // 'page' (整页完整适配) | 'width' (适应屏宽)
   let currentScale = 1.0;
   let isRendering = false;
   let pageRenderingQueue = null;
@@ -104,10 +105,11 @@
 
   function updateZoomLabel() {
     if (btnZoomFit) {
-      btnZoomFit.textContent = `${Math.round(currentScale * 100)}%`;
-    }
-    if (canvasStage) {
-      canvasStage.classList.toggle('zoomed', currentScale > 1.02);
+      if (Math.abs(currentScale - 1.0) < 0.02) {
+        btnZoomFit.textContent = fitMode === 'page' ? '整页' : '适宽';
+      } else {
+        btnZoomFit.textContent = `${Math.round(currentScale * 100)}%`;
+      }
     }
   }
 
@@ -195,17 +197,29 @@
 
     try {
       const page = await currentPdfDoc.getPage(pageNum);
-      const containerWidth = Math.max(300, (viewportContainer ? viewportContainer.clientWidth : window.innerWidth) - 12);
-      const unscaledViewport = page.getViewport({ scale: 1.0 });
-      const cssScale = (containerWidth / unscaledViewport.width) * currentScale;
+      const availW = Math.max(240, (viewportContainer ? viewportContainer.clientWidth : window.innerWidth) - 16);
+      const availH = Math.max(240, (viewportContainer ? viewportContainer.clientHeight : window.innerHeight) - 16);
+      const unscaled = page.getViewport({ scale: 1.0 });
+      const fitPageScale = Math.min(availW / unscaled.width, availH / unscaled.height);
+      const fitWidthScale = availW / unscaled.width;
+      const baseScale = fitMode === 'width' ? fitWidthScale : fitPageScale;
+      const cssScale = baseScale * currentScale;
 
       const outputScale = Math.min(window.devicePixelRatio || 1, 2.5);
       const viewport = page.getViewport({ scale: cssScale * outputScale });
 
+      const cssWidth = Math.floor(viewport.width / outputScale);
+      const cssHeight = Math.floor(viewport.height / outputScale);
+
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
-      canvas.style.width = Math.floor(viewport.width / outputScale) + 'px';
-      canvas.style.height = Math.floor(viewport.height / outputScale) + 'px';
+      canvas.style.width = cssWidth + 'px';
+      canvas.style.height = cssHeight + 'px';
+
+      if (canvasStage) {
+        canvasStage.classList.toggle('overflow-x', cssWidth > availW + 1);
+        canvasStage.classList.toggle('overflow-y', cssHeight > availH + 1);
+      }
 
       updateZoomLabel();
 
@@ -426,8 +440,16 @@
     if (btnZoomOut) btnZoomOut.addEventListener('click', () => setScale(currentScale - 0.25));
     if (btnZoomFit) {
       btnZoomFit.addEventListener('click', () => {
-        setScale(1.0);
-        showToast('已适应屏幕宽度');
+        if (viewMode === 'native') return;
+        if (Math.abs(currentScale - 1.0) >= 0.02) {
+          setScale(1.0);
+          showToast(fitMode === 'page' ? '已恢复整页完整显示' : '已恢复适应屏幕宽度');
+        } else {
+          fitMode = fitMode === 'page' ? 'width' : 'page';
+          updateZoomLabel();
+          renderPage(currentPage, true);
+          showToast(fitMode === 'page' ? '已切换整页完整显示' : '已切换适应屏幕宽度');
+        }
       });
     }
 
@@ -478,9 +500,10 @@
           const now = Date.now();
           if (now - lastTapTime < 300) {
             lastTapTime = 0;
-            if (currentScale > 1.05) {
+            if (currentScale > 1.05 || fitMode === 'width') {
+              fitMode = 'page';
               setScale(1.0);
-              showToast('已还原 100%');
+              showToast('已还原整页显示');
             } else {
               setScale(1.6);
               showToast('已放大至 160%');
@@ -492,7 +515,7 @@
         }
 
         if (swipeLocked) return;
-        if (currentScale > 1.05) return;
+        if (fitMode !== 'page' || currentScale > 1.05) return;
         if (dt > 450) return;
         if (Math.abs(dx) > 95 && Math.abs(dx) > Math.abs(dy) * 2.2) {
           if (dx < 0) goToPage(currentPage + 1);

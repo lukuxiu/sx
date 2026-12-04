@@ -165,6 +165,7 @@ body, html {
 /* Main Canvas Viewport */
 .canvas-viewport {
   flex: 1;
+  min-height: 0;
   overflow: auto;
   position: relative;
   -webkit-overflow-scrolling: touch;
@@ -177,13 +178,18 @@ body, html {
   min-height: 100%;
   display: flex;
   justify-content: center;
-  align-items: flex-start;
-  padding: 8px 6px 124px 6px;
+  align-items: center;
+  padding: 8px;
 }
 
-.canvas-stage.zoomed {
+.canvas-stage.overflow-x {
   justify-content: flex-start;
   width: max-content;
+}
+
+.canvas-stage.overflow-y {
+  align-items: flex-start;
+  height: max-content;
 }
 
 #pdf-canvas {
@@ -288,20 +294,21 @@ body, html {
   transform: translateX(-50%) translateY(0);
 }
 
-/* Bottom Dock */
+/* Bottom Dock (Non-overlapping Flex Footer) */
 .viewer-bottom-dock {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
+  flex-shrink: 0;
   z-index: 90;
+  background: var(--topbar-bg);
+  border-top: 1px solid var(--border-subtle);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
-  padding-bottom: max(10px, env(safe-area-inset-bottom));
-  pointer-events: none;
+  gap: 6px;
+  padding: 6px 10px max(8px, env(safe-area-inset-bottom)) 10px;
+  pointer-events: auto;
 }
 
 /* Minimal High-Contrast Shuttle Capsule */
@@ -310,12 +317,11 @@ body, html {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 7px 16px;
+  padding: 5px 14px;
   border-radius: 9999px;
   background: #f3f4f6;
   color: #111318;
   border: 1px solid rgba(255, 255, 255, 0.8);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
   cursor: pointer;
   transition: transform 0.15s ease;
 }
@@ -334,16 +340,10 @@ body, html {
   pointer-events: auto;
   width: 100%;
   max-width: 680px;
-  background: var(--topbar-bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  padding: 6px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 .nav-group {
