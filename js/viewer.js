@@ -10,6 +10,9 @@
 
   const STAR_KEY = 'maki_starred_items';
   const PAPER_KEY_TO_CN = { math1: '数一', math2: '数二', math3: '数三' };
+  const CHUNK_SIZE = 131072; // 128 KB per HTTP Range chunk
+  const CHUNK_CACHE_NAME = 'maki-pdf-chunks-v1';
+  const defaultPdfBytes = { lecture: 6312620, exercise: 8133716 };
 
   if (window.pdfjsLib) {
     try {
@@ -37,6 +40,7 @@
   let swipeLocked = localStorage.getItem('maki_swipe_locked') !== 'false';
 
   const pdfDocs = { lecture: null, exercise: null };
+  const pdfTransports = { lecture: null, exercise: null };
   const pdfPaths = { lecture: 'pdf/lecture.pdf', exercise: 'pdf/exercise.pdf' };
   const bookNames = { lecture: '大串讲', exercise: '真题精解' };
 
@@ -358,9 +362,188 @@
     }
   }
 
+  function getKnownPdfBytes(bookKey) {
+    if (data && data.summary) {
+      if (bookKey === 'lecture' && data.summary.doc1_bytes) return data.summary.doc1_bytes;
+      if (bookKey === 'exercise' && data.summary.doc2_bytes) return data.summary.doc2_bytes;
+    }
+    return defaultPdfBytes[bookKey] || 0;
+  }
+
+  function formatBytesCompact(bytes) {
+    if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(2)}MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))}KB`;
+  }
+
+  function createRangeTransport(url, length, onStatsUpdate, onFatalMismatch) {
+    if (!window.pdfjsLib || !pdfjsLib.PDFDataRangeTransport) return null;
+
+    class CachedRangeTransport extends pdfjsLib.PDFDataRangeTransport {
+      constructor(targetUrl, totalLen, statsCb, fatalCb) {
+        super(totalLen, null);
+        this.absUrl = new URL(targetUrl, window.location.href).href;
+        this.onStatsUpdate = statsCb;
+        this.onFatalMismatch = fatalCb;
+        this.netBytes = 0;
+        this.cacheBytes = 0;
+        this.netReqs = 0;
+        this.cacheReqs = 0;
+        this._aborted = false;
+        this._controllers = new Set();
+        this._fullBuffer = null;
+        this._fullBufferPromise = null;
+      }
+
+      getStats() {
+        return {
+          netBytes: this.netBytes,
+          cacheBytes: this.cacheBytes,
+          netReqs: this.netReqs,
+          cacheReqs: this.cacheReqs
+        };
+      }
+
+      async _openCache() {
+        try {
+          if (window.caches && typeof window.caches.open === 'function') {
+            return await window.caches.open(CHUNK_CACHE_NAME);
+          }
+        } catch (e) {}
+        return null;
+      }
+
+      _triggerFatal(err) {
+        if (this._aborted) return;
+        this.abort();
+        if (this.onFatalMismatch) this.onFatalMismatch(err);
+      }
+
+      requestDataRange(begin, end) {
+        this._handleRange(begin, end).catch(err => {
+          if (!this._aborted && (!err || err.name !== 'AbortError')) {
+            this._triggerFatal(err);
+          }
+        });
+      }
+
+      async _handleRange(begin, end) {
+        if (this._aborted) return;
+        const clampedEnd = Math.min(end, this.length);
+        if (clampedEnd <= begin) return;
+
+        if (this._fullBuffer) {
+          this.onDataRange(begin, new Uint8Array(this._fullBuffer.subarray(begin, clampedEnd)));
+          return;
+        }
+        if (this._fullBufferPromise) {
+          const full = await this._fullBufferPromise;
+          if (!this._aborted) {
+            this.onDataRange(begin, new Uint8Array(full.subarray(begin, clampedEnd)));
+          }
+          return;
+        }
+
+        const cacheKey = `${this.absUrl}?len=${this.length}&r=${begin}-${clampedEnd}`;
+        const cache = await this._openCache();
+        if (cache) {
+          try {
+            const cachedResp = await cache.match(cacheKey);
+            if (cachedResp) {
+              const buf = await cachedResp.arrayBuffer();
+              if (this._aborted) return;
+              this.cacheBytes += buf.byteLength;
+              this.cacheReqs++;
+              this.onDataRange(begin, new Uint8Array(buf));
+              if (this.onStatsUpdate) this.onStatsUpdate(this.getStats());
+              return;
+            }
+          } catch (e) {}
+        }
+
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        if (ctrl) this._controllers.add(ctrl);
+
+        try {
+          const resp = await fetch(this.absUrl, {
+            headers: { Range: `bytes=${begin}-${clampedEnd - 1}` },
+            signal: ctrl ? ctrl.signal : undefined
+          });
+          if (this._aborted) return;
+
+          if (resp.status === 206) {
+            const cr = resp.headers.get('Content-Range') || '';
+            const totalMatch = cr.match(/\/(\d+)$/);
+            if (totalMatch && parseInt(totalMatch[1], 10) !== this.length) {
+              if (window.caches) {
+                window.caches.delete(CHUNK_CACHE_NAME).catch(() => {});
+              }
+              this._triggerFatal(new Error('PDF length mismatch'));
+              return;
+            }
+
+            const buf = await resp.arrayBuffer();
+            if (this._aborted) return;
+
+            if (cache && buf.byteLength === (clampedEnd - begin)) {
+              const copyForCache = buf.slice(0);
+              cache.put(cacheKey, new Response(copyForCache, {
+                status: 200,
+                headers: { 'Content-Type': 'application/octet-stream' }
+              })).catch(() => {});
+            }
+
+            this.netBytes += buf.byteLength;
+            this.netReqs++;
+            this.onDataRange(begin, new Uint8Array(buf));
+            if (this.onStatsUpdate) this.onStatsUpdate(this.getStats());
+            return;
+          }
+
+          if (resp.status === 200) {
+            if (!this._fullBufferPromise) {
+              this._fullBufferPromise = resp.arrayBuffer().then(ab => {
+                this._fullBuffer = new Uint8Array(ab);
+                this.netBytes += ab.byteLength;
+                this.netReqs++;
+                return this._fullBuffer;
+              });
+            } else if (resp.body && typeof resp.body.cancel === 'function') {
+              resp.body.cancel().catch(() => {});
+            }
+            const full = await this._fullBufferPromise;
+            if (this._aborted) return;
+            this.onDataRange(begin, new Uint8Array(full.subarray(begin, clampedEnd)));
+            if (this.onStatsUpdate) this.onStatsUpdate(this.getStats());
+            return;
+          }
+
+          throw new Error(`Unexpected HTTP status ${resp.status}`);
+        } finally {
+          if (ctrl) this._controllers.delete(ctrl);
+        }
+      }
+
+      abort() {
+        this._aborted = true;
+        this._controllers.forEach(ctrl => {
+          try { ctrl.abort(); } catch (e) {}
+        });
+        this._controllers.clear();
+      }
+    }
+
+    return new CachedRangeTransport(url, length, onStatsUpdate, onFatalMismatch);
+  }
+
   async function loadDocument(bookKey, targetPage, isInitialLoad = false) {
-    showLoading(true, '正在加载原书...');
+    showLoading(true, '正在按需加载当前页...');
+    if (progressBar) progressBar.style.width = '10%';
+    if (loadingHint) loadingHint.textContent = '仅拉取当前页与共享字体分片，自动本地缓存';
     startSlowTimer();
+
+    const knownBytes = getKnownPdfBytes(bookKey);
+    const isFreshLoad = !pdfDocs[bookKey];
+    let activeTransport = pdfTransports[bookKey];
 
     try {
       if (!window.pdfjsLib) {
@@ -368,29 +551,81 @@
       }
 
       if (!pdfDocs[bookKey]) {
-        // Range chunked loading: opens target page immediately without waiting for the whole PDF
-        const loadingTask = pdfjsLib.getDocument({
-          url: pdfPaths[bookKey],
-          cMapPacked: true,
-          disableAutoFetch: true,
-          disableStream: false,
-          rangeChunkSize: 262144
-        });
+        const canUseCustomRange =
+          (location.protocol === 'http:' || location.protocol === 'https:') &&
+          typeof window.fetch === 'function' &&
+          Boolean(pdfjsLib.PDFDataRangeTransport) &&
+          knownBytes > CHUNK_SIZE * 2;
 
-        loadingTask.onProgress = function (progress) {
-          if (progress.total > 0) {
-            const percent = Math.min(100, Math.round((progress.loaded / progress.total) * 100));
-            const loadedMb = (progress.loaded / 1024 / 1024).toFixed(1);
-            const totalMb = (progress.total / 1024 / 1024).toFixed(1);
-            if (loadingText) loadingText.textContent = `缓冲中 ${percent}% (${loadedMb}/${totalMb}MB)`;
-            if (progressBar) progressBar.style.width = percent + '%';
-          } else if (progress.loaded > 0) {
-            const loadedMb = (progress.loaded / 1024 / 1024).toFixed(1);
-            if (loadingText) loadingText.textContent = `已缓冲 ${loadedMb}MB...`;
+        if (canUseCustomRange) {
+          let loadingTask = null;
+          try {
+            let fatalErr = null;
+            const transport = createRangeTransport(
+              pdfPaths[bookKey],
+              knownBytes,
+              (stats) => {
+                const loadedTotal = stats.netBytes + stats.cacheBytes;
+                const pct = Math.min(95, Math.max(12, Math.round((loadedTotal / 1600000) * 100)));
+                if (progressBar) progressBar.style.width = pct + '%';
+                if (loadingText) {
+                  if (stats.netBytes === 0 && stats.cacheBytes > 0) {
+                    loadingText.textContent = `命中本地缓存 ${formatBytesCompact(stats.cacheBytes)}...`;
+                  } else {
+                    loadingText.textContent = `按需加载中 · 网络 ${formatBytesCompact(stats.netBytes)} / 整本 ${(knownBytes / 1048576).toFixed(1)}MB`;
+                  }
+                }
+              },
+              (err) => {
+                fatalErr = err;
+                if (loadingTask) loadingTask.destroy().catch(() => {});
+              }
+            );
+
+            loadingTask = pdfjsLib.getDocument({
+              range: transport,
+              length: knownBytes,
+              rangeChunkSize: CHUNK_SIZE,
+              disableRange: false,
+              disableStream: true,
+              disableAutoFetch: true,
+              cMapPacked: true
+            });
+
+            const doc = await loadingTask.promise;
+            if (fatalErr) throw fatalErr;
+            pdfDocs[bookKey] = doc;
+            pdfTransports[bookKey] = transport;
+            activeTransport = transport;
+          } catch (rangeErr) {
+            console.warn('CachedRangeTransport failed, falling back to URL Range:', rangeErr);
+            pdfDocs[bookKey] = null;
+            pdfTransports[bookKey] = null;
           }
-        };
+        }
 
-        pdfDocs[bookKey] = await loadingTask.promise;
+        if (!pdfDocs[bookKey]) {
+          const fallbackTask = pdfjsLib.getDocument({
+            url: pdfPaths[bookKey],
+            cMapPacked: true,
+            disableRange: false,
+            disableStream: true,
+            disableAutoFetch: true,
+            rangeChunkSize: CHUNK_SIZE
+          });
+
+          fallbackTask.onProgress = function (progress) {
+            if (progress.total > 0) {
+              const percent = Math.min(100, Math.round((progress.loaded / progress.total) * 100));
+              if (loadingText) loadingText.textContent = `缓冲中 ${percent}% (${formatBytesCompact(progress.loaded)}/${formatBytesCompact(progress.total)})`;
+              if (progressBar) progressBar.style.width = percent + '%';
+            } else if (progress.loaded > 0) {
+              if (loadingText) loadingText.textContent = `已缓冲 ${formatBytesCompact(progress.loaded)}...`;
+            }
+          };
+
+          pdfDocs[bookKey] = await fallbackTask.promise;
+        }
       }
 
       currentPdfDoc = pdfDocs[bookKey];
@@ -402,6 +637,15 @@
       clearSlowTimer();
       recordVisit();
       await renderPage(currentPage, true);
+
+      if (isFreshLoad && activeTransport) {
+        const stats = activeTransport.getStats();
+        if (stats.netBytes === 0 && stats.cacheBytes > 0) {
+          showToast('本地缓存秒开');
+        } else if (stats.netBytes > 0 && stats.netBytes < knownBytes * 0.5) {
+          showToast(`按需加载 ${formatBytesCompact(stats.netBytes)}（免下整本 ${(knownBytes / 1048576).toFixed(1)}MB）`);
+        }
+      }
     } catch (err) {
       console.error('PDF load error:', err);
       clearSlowTimer();
@@ -427,6 +671,17 @@
       return;
     }
     isRendering = true;
+
+    let pageFetchHintTimer = null;
+    if (loadingOverlay && loadingOverlay.style.display === 'none') {
+      pageFetchHintTimer = setTimeout(() => {
+        if (isRendering) {
+          showLoading(true, `正在按需加载第 ${pageNum} 页...`);
+          if (progressBar) progressBar.style.width = '65%';
+          if (loadingHint) loadingHint.textContent = '仅拉取当前页分片，稍候片刻';
+        }
+      }, 180);
+    }
 
     try {
       const page = await currentPdfDoc.getPage(pageNum);
@@ -475,6 +730,7 @@
     } catch (e) {
       console.error('Render error:', e);
     } finally {
+      clearTimeout(pageFetchHintTimer);
       isRendering = false;
       showLoading(false);
 

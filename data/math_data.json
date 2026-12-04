@@ -7,6 +7,8 @@
     "questions_count": 843,
     "doc1_total_pages": 1105,
     "doc2_total_pages": 1524,
+    "doc1_bytes": 6312620,
+    "doc2_bytes": 8133716,
     "math2_skip_lectures": [
       28,
       31,
