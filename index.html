@@ -7,20 +7,21 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#2563eb">
   <title>Maki Math · 考研数学资料索引</title>
-  <link rel="stylesheet" href="css/style.css?v=3.1">
+  <link rel="stylesheet" href="css/style.css?v=4.0">
 </head>
 <body>
-  <!-- App Header - Pure Search Engine Theme -->
+  <!-- App Header - Pure Reference Search Engine -->
   <header class="app-header">
     <div class="header-top">
       <div class="app-title-group">
         <span class="app-logo">Maki Math</span>
         <div>
-          <div style="font-weight:700;font-size:14px;line-height:1.2;">考研数学资料索引</div>
-          <div class="app-subtitle">大串讲 × 真题精解 · 一站式极速检索</div>
+          <div class="app-title-main">考研数学资料索引</div>
+          <div class="app-subtitle">大串讲 × 真题精解 · 分块检索与精准定位</div>
         </div>
       </div>
       <div class="header-actions">
+        <button class="btn-icon" id="quick-locator-toggle" title="按年份/卷别/题号精准查真题">🎯</button>
         <button class="btn-icon" id="theme-toggle" title="切换暗色/亮色模式">🌙</button>
       </div>
     </div>
@@ -28,53 +29,74 @@
     <!-- Prominent Search Box -->
     <div class="search-wrapper">
       <span class="search-icon">🔍</span>
-      <input type="search" id="search-input" class="search-input" placeholder="搜索考点 / 题目 / 年份 / 拼音 (如: 泰勒、2015数一9、极值)..." autocomplete="off">
-      <button class="search-clear" id="search-clear">✕</button>
+      <input type="search" id="search-input" class="search-input" placeholder="搜真题(如 2015数一9 / 22数2 6) / 考点(泰勒、特征值) / 题号(5.5)..." autocomplete="off">
+      <button class="search-clear" id="search-clear" aria-label="清空搜索">✕</button>
+    </div>
+
+    <!-- Collapsible Exact Exam Question Locator (真题三元组直达器) -->
+    <div class="exam-locator-bar" id="exam-locator-bar">
+      <span class="locator-label">🎯 真题直达</span>
+      <select id="loc-year" class="locator-select" aria-label="年份">
+        <option value="">年份</option>
+      </select>
+      <select id="loc-paper" class="locator-select" aria-label="卷别">
+        <option value="">卷别</option>
+        <option value="数一">数一</option>
+        <option value="数二">数二</option>
+        <option value="数三">数三</option>
+      </select>
+      <input type="number" id="loc-num" class="locator-input" placeholder="题号(如9)" min="1" max="30" inputmode="numeric">
+      <button type="button" id="loc-go" class="locator-btn">定位</button>
     </div>
 
     <!-- Hot Search Keywords -->
     <div class="hot-search-row">
-      <span class="hot-label">快捷搜索:</span>
+      <span class="hot-label">快查:</span>
+      <span class="hot-tag" data-query="2015数一9">2015数一9</span>
+      <span class="hot-tag" data-query="2022数二6">2022数二6</span>
       <span class="hot-tag" data-query="泰勒">泰勒</span>
       <span class="hot-tag" data-query="二重积分">二重积分</span>
-      <span class="hot-tag" data-query="2024数一">2024数一</span>
-      <span class="hot-tag" data-query="3.2">3.2</span>
       <span class="hot-tag" data-query="极值">极值</span>
       <span class="hot-tag" data-query="中值定理">中值定理</span>
-      <span class="hot-tag" data-query="2015数一9">2015数一9</span>
-      <span class="hot-tag" data-query="L10">L10</span>
+      <span class="hot-tag" data-query="特征值">特征值</span>
+      <span class="hot-tag" data-query="数字特征">数字特征</span>
+      <span class="hot-tag" data-query="L40">L40幂级数</span>
     </div>
   </header>
 
-  <!-- Quick Filter Navigator -->
+  <!-- Primary Subject Navigation Bar (高数 / 线代 / 概率 / 导学) -->
+  <section class="subject-nav-wrapper" id="subject-nav-wrapper">
+    <div class="subject-tabs" id="subject-tabs">
+      <!-- Populated dynamically from MAKI_MATH_DATA.subjects -->
+    </div>
+  </section>
+
+  <!-- Compact Filter Navigator -->
   <nav class="filter-container">
-    <!-- Perspective Switcher -->
-    <div class="filter-row" style="margin-bottom: 6px;">
+    <div class="filter-row">
       <span class="filter-label">资料</span>
       <div class="chip chip-view active" data-view="all">全部资料</div>
-      <div class="chip chip-view" data-view="lecture">📖 仅大串讲 (讲义)</div>
-      <div class="chip chip-view" data-view="exercise">📝 仅真题分类精解</div>
+      <div class="chip chip-view" data-view="lecture">📖 仅大串讲</div>
+      <div class="chip chip-view" data-view="exercise">📝 仅真题精解</div>
     </div>
-    <!-- Exam Filter -->
-    <div class="filter-row" style="margin-bottom: 6px;">
+    <div class="filter-row">
       <span class="filter-label">卷别</span>
       <div class="chip chip-exam active" data-exam="all">全卷通查</div>
       <div class="chip chip-exam" data-exam="math1">数学一</div>
-      <div class="chip chip-exam" data-exam="math2">数学二 (跳过20讲)</div>
+      <div class="chip chip-exam" data-exam="math2">数学二</div>
       <div class="chip chip-exam" data-exam="math3">数学三</div>
     </div>
-    <!-- Priority Filter -->
     <div class="filter-row">
-      <span class="filter-label">筛选</span>
-      <div class="chip chip-tag active" data-tag="all">全部考点</div>
-      <div class="chip chip-tag chip-fire" data-tag="top_diff">🔥 难度榜 TOP12</div>
+      <span class="filter-label">标签</span>
+      <div class="chip chip-tag active" data-tag="all">全部</div>
+      <div class="chip chip-tag chip-fire" data-tag="top_diff">🔥 难度榜TOP12</div>
       <div class="chip chip-tag chip-warn" data-tag="key">⭐ 重点讲</div>
-      <div class="chip chip-tag chip-info" data-tag="zero">💤 零命题清单 (防踩坑)</div>
-      <div class="chip chip-tag" data-tag="math1_only">⚡ 仅数一专属</div>
+      <div class="chip chip-tag chip-info" data-tag="zero">💤 零命题</div>
+      <div class="chip chip-tag" data-tag="math1_only">⚡ 仅数一</div>
     </div>
   </nav>
 
-  <!-- Dynamic Banner for Math 2 / In-App Browser -->
+  <!-- Dynamic Status Banner -->
   <div id="status-banner" style="display: none;"></div>
 
   <!-- Recent History Section (纯本地查阅历史) -->
@@ -82,29 +104,32 @@
     <div class="recent-header">
       <div class="recent-title">
         <span>🕘</span>
-        <span>最近查阅资料</span>
+        <span>最近查阅</span>
       </div>
-      <button class="recent-clear" id="recent-clear">清空历史</button>
+      <button class="recent-clear" id="recent-clear">清空</button>
     </div>
     <div class="recent-chips-flow" id="recent-flow"></div>
   </section>
 
   <!-- Main Content Flow -->
   <main class="main-container">
-    <!-- Regular Browse Area (3-level hierarchy) -->
+    <!-- Section Block Grid Navigator (二级章节分块卡片) -->
+    <section id="section-blocks-area" class="section-blocks-area"></section>
+
+    <!-- Regular Browse Area -->
     <div id="content-area">
       <div class="empty-state">
         <div class="empty-icon">⏳</div>
-        <div>正在加载考研大串讲与真题索引...</div>
+        <div>正在加载考研数学分块索引...</div>
       </div>
     </div>
 
-    <!-- Instant Search Results Area (3-column categorization) -->
+    <!-- Instant Search Results Area -->
     <div id="search-results" class="search-results-section"></div>
   </main>
 
   <!-- Load Data and Application Logic -->
-  <script src="data/math_data.js?v=3.1"></script>
-  <script src="js/app.js?v=3.1"></script>
+  <script src="data/math_data.js?v=4.0"></script>
+  <script src="js/app.js?v=4.0"></script>
 </body>
 </html>

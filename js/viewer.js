@@ -1,6 +1,8 @@
 /**
- * Universal Mobile PDF Reader - Cross-Browser Compatible Edition
- * Compatible with WeChat, QQ, Quark, UC, Safari, Chrome, Edge
+ * Universal Mobile PDF Reader - Anti-Misoperation Edition (v4.0)
+ * - Default swipe-lock prevents accidental page turns while scrolling/holding
+ * - Strict horizontal gesture guard when swipe mode is manually enabled
+ * - Real zoomable & scrollable Canvas stage + double-tap quick zoom
  */
 
 (function () {
@@ -12,37 +14,26 @@
       const workerUrl = new URL('lib/pdfjs/pdf.worker.min.js', window.location.href).href;
       pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
     } catch (e) {
-      console.warn('Worker URL resolution failed, using fallback:', e);
       pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdfjs/pdf.worker.js';
     }
   }
 
   // Parse URL Parameters
   const params = new URLSearchParams(window.location.search);
-  let currentBook = params.get('book') || 'lecture'; // 'lecture' | 'exercise'
-  let currentPage = parseInt(params.get('page')) || 1;
+  let currentBook = params.get('book') || 'lecture';
+  let currentPage = parseInt(params.get('page'), 10) || 1;
   let refBook = params.get('ref_book') || (currentBook === 'lecture' ? 'exercise' : 'lecture');
-  let refPage = parseInt(params.get('ref_page')) || 1;
+  let refPage = parseInt(params.get('ref_page'), 10) || 1;
   let docTitle = params.get('title') || '';
 
-  // Mode: 'canvas' or 'native'
+  // Mode & Preferences
   let viewMode = localStorage.getItem('maki_view_mode') || 'canvas';
+  // Default TRUE:防误触锁定开启，滑动绝对不会误翻页
+  let swipeLocked = localStorage.getItem('maki_swipe_locked') !== 'false';
 
-  // PDF Docs cache
-  const pdfDocs = {
-    lecture: null,
-    exercise: null
-  };
-
-  const pdfPaths = {
-    lecture: 'pdf/lecture.pdf',
-    exercise: 'pdf/exercise.pdf'
-  };
-
-  const bookNames = {
-    lecture: '一站式大串讲 (讲义)',
-    exercise: '真题分类精解 (真题)'
-  };
+  const pdfDocs = { lecture: null, exercise: null };
+  const pdfPaths = { lecture: 'pdf/lecture.pdf', exercise: 'pdf/exercise.pdf' };
+  const bookNames = { lecture: '大串讲 (讲义)', exercise: '真题分类精解' };
 
   // State
   let currentPdfDoc = null;
@@ -51,8 +42,11 @@
   let isRendering = false;
   let pageRenderingQueue = null;
   let slowWarningTimer = null;
+  let toastTimer = null;
 
   // DOM Elements
+  const viewportContainer = document.getElementById('canvas-viewport');
+  const canvasStage = document.getElementById('canvas-stage');
   const canvas = document.getElementById('pdf-canvas');
   const ctx = canvas ? canvas.getContext('2d') : null;
   const nativeFrame = document.getElementById('native-frame');
@@ -66,6 +60,9 @@
   const loadingHint = document.getElementById('loading-hint');
   const btnSlowFallback = document.getElementById('btn-slow-fallback');
   const btnModeToggle = document.getElementById('btn-mode-toggle');
+  const btnSwipeLock = document.getElementById('btn-swipe-lock');
+  const zoomGroup = document.getElementById('zoom-group');
+  const toastEl = document.getElementById('viewer-toast');
 
   const shuttleCapsule = document.getElementById('shuttle-capsule');
   const capsuleText = document.getElementById('capsule-text');
@@ -73,33 +70,59 @@
 
   const btnPrev = document.getElementById('btn-prev');
   const btnNext = document.getElementById('btn-next');
-  const edgePrev = document.getElementById('edge-prev');
-  const edgeNext = document.getElementById('edge-next');
   const btnZoomIn = document.getElementById('btn-zoom-in');
   const btnZoomOut = document.getElementById('btn-zoom-out');
   const btnZoomFit = document.getElementById('btn-zoom-fit');
   const btnNativeOpen = document.getElementById('btn-native-open');
 
-  // Check In-App Browser (e.g. WeChat, QQ)
+  function showToast(msg) {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.classList.remove('show');
+    }, 1800);
+  }
+
   function checkInAppBrowser() {
     const ua = navigator.userAgent.toLowerCase();
     const isWeChat = ua.includes('micromessenger');
     const isQQ = ua.includes('qq/') && !ua.includes('mqqbrowser');
-    const isQuark = ua.includes('quark');
-    
     if (isWeChat || isQQ) {
       if (loadingHint) {
-        loadingHint.innerHTML = '⚠️ 提示：在微信/QQ内打开大文件受限，如遇白屏，请点击右上角 <strong>【···】</strong> 选择 <strong>【在浏览器打开】</strong>';
+        loadingHint.innerHTML = '⚠️ 微信/QQ内大文件受限，建议右上角 <strong>【···】→【在浏览器打开】</strong>';
         loadingHint.style.color = '#fbbf24';
       }
     }
   }
 
-  // Initialize
+  function updateSwipeLockUI() {
+    if (!btnSwipeLock) return;
+    if (swipeLocked) {
+      btnSwipeLock.classList.add('active');
+      btnSwipeLock.textContent = '🔒 防误触';
+    } else {
+      btnSwipeLock.classList.remove('active');
+      btnSwipeLock.textContent = '👆 滑屏翻页';
+    }
+  }
+
+  function updateZoomLabel() {
+    if (btnZoomFit) {
+      btnZoomFit.textContent = `${Math.round(currentScale * 100)}%`;
+    }
+    if (canvasStage) {
+      canvasStage.classList.toggle('zoomed', currentScale > 1.02);
+    }
+  }
+
   async function init() {
     bindEvents();
     checkInAppBrowser();
     updateModeDisplay();
+    updateSwipeLockUI();
+    updateZoomLabel();
 
     if (viewMode === 'native') {
       renderNativeMode();
@@ -108,14 +131,13 @@
     }
   }
 
-  // Load PDF Document in Canvas mode
   async function loadDocument(bookKey, targetPage) {
     showLoading(true, '正在加载原书...');
     startSlowTimer();
 
     try {
       if (!window.pdfjsLib) {
-        throw new Error('PDF.js 未正确加载，当前浏览器可能拦截了脚本');
+        throw new Error('PDF.js 未正确加载');
       }
 
       if (!pdfDocs[bookKey]) {
@@ -124,7 +146,6 @@
           cMapPacked: true
         });
 
-        // Track real-time download progress
         loadingTask.onProgress = function (progress) {
           if (progress.total > 0) {
             const percent = Math.min(100, Math.round((progress.loaded / progress.total) * 100));
@@ -151,7 +172,7 @@
       currentPage = Math.max(1, Math.min(targetPage, totalPages));
       clearSlowTimer();
       recordVisit();
-      await renderPage(currentPage);
+      await renderPage(currentPage, true);
     } catch (err) {
       console.error('PDF load error:', err);
       clearSlowTimer();
@@ -161,7 +182,7 @@
         btnSlowFallback.textContent = '🚀 点击切换为手机原生模式秒开此页';
       }
       if (loadingHint) {
-        loadingHint.innerHTML = '部分手机浏览器（微信/夸克）拦截在线渲染，推荐点击上方按钮或用 <strong>Chrome/Safari/Edge</strong> 打开';
+        loadingHint.innerHTML = '部分手机浏览器拦截在线渲染，可点上方按钮或用 <strong>Chrome/Safari/Edge</strong> 打开';
         loadingHint.style.color = '#f87171';
       }
     } finally {
@@ -171,43 +192,44 @@
     }
   }
 
-  // Render Page on Canvas with Universal HiDPI scale
-  async function renderPage(pageNum) {
+  async function renderPage(pageNum, resetScroll = false) {
     if (isRendering) {
-      pageRenderingQueue = pageNum;
+      pageRenderingQueue = { pageNum, resetScroll };
       return;
     }
     isRendering = true;
 
     try {
       const page = await currentPdfDoc.getPage(pageNum);
-      const viewportContainer = document.getElementById('canvas-viewport');
-      const containerWidth = Math.max(300, viewportContainer.clientWidth - 16);
-
+      const containerWidth = Math.max(300, (viewportContainer ? viewportContainer.clientWidth : window.innerWidth) - 12);
       const unscaledViewport = page.getViewport({ scale: 1.0 });
-      let autoScale = (containerWidth / unscaledViewport.width) * currentScale;
+      const cssScale = (containerWidth / unscaledViewport.width) * currentScale;
 
-      // Universal Retina scaling without context matrix transforms
-      const outputScale = window.devicePixelRatio || 1;
-      const viewport = page.getViewport({ scale: autoScale * outputScale });
+      // Cap DPR at 2.5 to stay crisp on mobile Retina displays without OOM
+      const outputScale = Math.min(window.devicePixelRatio || 1, 2.5);
+      const viewport = page.getViewport({ scale: cssScale * outputScale });
 
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
-      canvas.style.width = Math.floor(viewport.width / outputScale) + "px";
-      canvas.style.height = Math.floor(viewport.height / outputScale) + "px";
+      canvas.style.width = Math.floor(viewport.width / outputScale) + 'px';
+      canvas.style.height = Math.floor(viewport.height / outputScale) + 'px';
 
-      const renderContext = {
+      updateZoomLabel();
+
+      await page.render({
         canvasContext: ctx,
         viewport: viewport
-      };
-
-      await page.render(renderContext).promise;
+      }).promise;
 
       pageInput.value = pageNum;
       pageInfoEl.textContent = `第 ${pageNum} / ${totalPages} 页`;
 
       if (btnNativeOpen) {
         btnNativeOpen.href = `${pdfPaths[currentBook]}#page=${pageNum}`;
+      }
+
+      if (resetScroll && viewportContainer) {
+        viewportContainer.scrollTo({ top: 0, left: 0, behavior: 'auto' });
       }
     } catch (e) {
       console.error('Render error:', e);
@@ -218,12 +240,11 @@
       if (pageRenderingQueue !== null) {
         const next = pageRenderingQueue;
         pageRenderingQueue = null;
-        renderPage(next);
+        renderPage(next.pageNum, next.resetScroll);
       }
     }
   }
 
-  // Record recent visit in browser local storage
   function recordVisit() {
     try {
       const key = 'maki_math_recent_history';
@@ -242,14 +263,13 @@
     } catch (e) {}
   }
 
-  // Native Mode Rendering (Pure System Iframe)
   function renderNativeMode() {
     showLoading(false);
-    if (canvas) canvas.style.display = 'none';
+    if (canvasStage) canvasStage.style.display = 'none';
+    if (zoomGroup) zoomGroup.style.display = 'none';
     if (nativeFrame) {
       nativeFrame.style.display = 'block';
-      const targetUrl = `${pdfPaths[currentBook]}#page=${currentPage}`;
-      nativeFrame.src = targetUrl;
+      nativeFrame.src = `${pdfPaths[currentBook]}#page=${currentPage}`;
     }
     recordVisit();
 
@@ -266,26 +286,28 @@
     }
   }
 
-  // Toggle view mode
   function toggleViewMode() {
     if (viewMode === 'canvas') {
       viewMode = 'native';
       localStorage.setItem('maki_view_mode', 'native');
       updateModeDisplay();
       renderNativeMode();
+      showToast('已切换为原生模式');
     } else {
       viewMode = 'canvas';
       localStorage.setItem('maki_view_mode', 'canvas');
       updateModeDisplay();
       if (nativeFrame) nativeFrame.style.display = 'none';
-      if (canvas) canvas.style.display = 'block';
+      if (canvasStage) canvasStage.style.display = 'flex';
+      if (zoomGroup) zoomGroup.style.display = 'flex';
       loadDocument(currentBook, currentPage);
+      showToast('已切换为高清Canvas模式');
     }
   }
 
   function updateModeDisplay() {
     if (btnModeToggle) {
-      btnModeToggle.textContent = viewMode === 'native' ? '🎨 切高清Canvas' : '📱 极速原生';
+      btnModeToggle.textContent = viewMode === 'native' ? '🎨 高清' : '📱 原生';
     }
   }
 
@@ -294,10 +316,10 @@
     slowWarningTimer = setTimeout(() => {
       if (btnSlowFallback) {
         btnSlowFallback.style.display = 'inline-block';
-        btnSlowFallback.textContent = `🚀 加载较慢？点击用手机原生极速打开此页 (P${currentPage})`;
+        btnSlowFallback.textContent = `🚀 加载较慢？点此原生秒开 P${currentPage}`;
       }
       if (loadingHint) {
-        loadingHint.textContent = '提示：若当前网络加载较慢，建议点击上方按钮使用手机系统原生引擎秒开';
+        loadingHint.textContent = '若网络较慢，可点击上方按钮改用手机原生引擎打开';
       }
     }, 3500);
   }
@@ -323,7 +345,6 @@
 
   function updateShuttleCapsule() {
     if (!shuttleCapsule) return;
-
     if (currentBook === 'lecture') {
       shuttleCapsule.className = 'shuttle-capsule shuttle-to-exercise';
       capsuleIcon.textContent = '📝';
@@ -335,14 +356,11 @@
     }
   }
 
-  // Shuttle Switch
   async function switchShuttle() {
     const newBook = refBook;
     const newPage = refPage;
-
     refBook = currentBook;
     refPage = currentPage;
-
     currentBook = newBook;
     currentPage = newPage;
 
@@ -353,27 +371,40 @@
       renderNativeMode();
     } else {
       currentScale = 1.0;
+      updateZoomLabel();
       await loadDocument(currentBook, currentPage);
     }
   }
 
   function goToPage(pageNum) {
-    if (pageNum < 1 || pageNum > totalPages) return;
-    currentPage = pageNum;
+    const target = Math.max(1, Math.min(pageNum, totalPages));
+    if (target === currentPage && viewMode === 'canvas') return;
+    currentPage = target;
     if (viewMode === 'native') {
       renderNativeMode();
     } else {
-      renderPage(currentPage);
+      renderPage(currentPage, true);
     }
   }
 
-  function bindEvents() {
-    if (shuttleCapsule) {
-      shuttleCapsule.addEventListener('click', switchShuttle);
-    }
+  function setScale(nextScale) {
+    if (viewMode === 'native') return;
+    currentScale = Math.max(0.8, Math.min(2.6, Math.round(nextScale * 100) / 100));
+    updateZoomLabel();
+    renderPage(currentPage, false);
+  }
 
-    if (btnModeToggle) {
-      btnModeToggle.addEventListener('click', toggleViewMode);
+  function bindEvents() {
+    if (shuttleCapsule) shuttleCapsule.addEventListener('click', switchShuttle);
+    if (btnModeToggle) btnModeToggle.addEventListener('click', toggleViewMode);
+
+    if (btnSwipeLock) {
+      btnSwipeLock.addEventListener('click', () => {
+        swipeLocked = !swipeLocked;
+        localStorage.setItem('maki_swipe_locked', String(swipeLocked));
+        updateSwipeLockUI();
+        showToast(swipeLocked ? '🔒 已锁定：滑动不会误翻页' : '👆 已开启严格横滑翻页');
+      });
     }
 
     if (btnSlowFallback) {
@@ -383,73 +414,103 @@
       });
     }
 
-    const prevAction = () => goToPage(currentPage - 1);
-    const nextAction = () => goToPage(currentPage + 1);
-
-    if (btnPrev) btnPrev.addEventListener('click', prevAction);
-    if (btnNext) btnNext.addEventListener('click', nextAction);
-    if (edgePrev) edgePrev.addEventListener('click', prevAction);
-    if (edgeNext) edgeNext.addEventListener('click', nextAction);
+    if (btnPrev) btnPrev.addEventListener('click', () => goToPage(currentPage - 1));
+    if (btnNext) btnNext.addEventListener('click', () => goToPage(currentPage + 1));
 
     if (pageInput) {
       pageInput.addEventListener('change', (e) => {
-        const val = parseInt(e.target.value);
+        const val = parseInt(e.target.value, 10);
         if (!isNaN(val)) goToPage(val);
       });
       pageInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
-          const val = parseInt(e.target.value);
-          if (!isNaN(val)) goToPage(val);
+          const val = parseInt(e.target.value, 10);
+          if (!isNaN(val)) {
+            goToPage(val);
+            pageInput.blur();
+          }
         }
       });
     }
 
-    if (btnZoomIn) {
-      btnZoomIn.addEventListener('click', () => {
-        if (viewMode === 'native') return;
-        currentScale = Math.min(3.0, currentScale + 0.25);
-        renderPage(currentPage);
-      });
-    }
-
-    if (btnZoomOut) {
-      btnZoomOut.addEventListener('click', () => {
-        if (viewMode === 'native') return;
-        currentScale = Math.max(0.6, currentScale - 0.25);
-        renderPage(currentPage);
-      });
-    }
-
+    if (btnZoomIn) btnZoomIn.addEventListener('click', () => setScale(currentScale + 0.25));
+    if (btnZoomOut) btnZoomOut.addEventListener('click', () => setScale(currentScale - 0.25));
     if (btnZoomFit) {
       btnZoomFit.addEventListener('click', () => {
-        if (viewMode === 'native') return;
-        currentScale = 1.0;
-        renderPage(currentPage);
+        setScale(1.0);
+        showToast('已适应屏幕宽度');
       });
     }
+
+    // Keyboard navigation on desktop
+    document.addEventListener('keydown', (e) => {
+      if (document.activeElement === pageInput) return;
+      if (e.key === 'ArrowLeft') goToPage(currentPage - 1);
+      else if (e.key === 'ArrowRight') goToPage(currentPage + 1);
+    });
 
     let resizeTimer = null;
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        if (viewMode === 'canvas') {
-          renderPage(currentPage);
+        if (viewMode === 'canvas' && currentPdfDoc) {
+          renderPage(currentPage, false);
         }
-      }, 200);
+      }, 220);
     });
 
+    // Strict Anti-Misoperation Touch Gestures + Double-Tap Quick Zoom
     if (canvas) {
-      let touchStartX = 0;
-      let touchEndX = 0;
+      let startX = 0;
+      let startY = 0;
+      let startTime = 0;
+      let isSingleTouch = false;
+      let lastTapTime = 0;
+
       canvas.addEventListener('touchstart', (e) => {
-        touchStartX = e.changedTouches[0].screenX;
+        if (e.touches.length === 1) {
+          isSingleTouch = true;
+          startX = e.touches[0].clientX;
+          startY = e.touches[0].clientY;
+          startTime = Date.now();
+        } else {
+          // Multi-touch cancels any swipe detection immediately
+          isSingleTouch = false;
+        }
       }, { passive: true });
 
       canvas.addEventListener('touchend', (e) => {
-        touchEndX = e.changedTouches[0].screenX;
-        const diffX = touchEndX - touchStartX;
-        if (Math.abs(diffX) > 60) {
-          if (diffX < 0) goToPage(currentPage + 1);
+        if (!isSingleTouch || e.changedTouches.length !== 1) return;
+        const endX = e.changedTouches[0].clientX;
+        const endY = e.changedTouches[0].clientY;
+        const dx = endX - startX;
+        const dy = endY - startY;
+        const dt = Date.now() - startTime;
+
+        // 1. Double-tap to toggle 100% <-> 160% zoom
+        if (Math.abs(dx) < 14 && Math.abs(dy) < 14 && dt < 260) {
+          const now = Date.now();
+          if (now - lastTapTime < 300) {
+            lastTapTime = 0;
+            if (currentScale > 1.05) {
+              setScale(1.0);
+              showToast('已还原 100%');
+            } else {
+              setScale(1.6);
+              showToast('已放大至 160%');
+            }
+            return;
+          }
+          lastTapTime = now;
+          return;
+        }
+
+        // 2. Strict Horizontal Swipe Guard (ONLY when swipe lock is manually OFF and NOT zoomed)
+        if (swipeLocked) return;
+        if (currentScale > 1.05) return;
+        if (dt > 450) return;
+        if (Math.abs(dx) > 95 && Math.abs(dx) > Math.abs(dy) * 2.2) {
+          if (dx < 0) goToPage(currentPage + 1);
           else goToPage(currentPage - 1);
         }
       }, { passive: true });
