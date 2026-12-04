@@ -1,15 +1,13 @@
-/* Mobile-First Anti-Misoperation PDF Viewer Stylesheet (v4.0) */
+/* Minimalist Dark-Neutral Mobile PDF Viewer (v5.0) */
 :root {
-  --viewer-bg: #1e293b;
-  --topbar-bg: #0f172a;
-  --surface: #1e293b;
-  --surface-hover: #334155;
-  --border-dark: #334155;
-  --text-light: #f8fafc;
-  --text-dim: #94a3b8;
-  --accent-blue: #3b82f6;
+  --viewer-bg: #181b22;
+  --topbar-bg: rgba(17, 19, 24, 0.92);
+  --surface: rgba(255, 255, 255, 0.06);
+  --surface-hover: rgba(255, 255, 255, 0.11);
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --text-light: #f3f4f6;
+  --text-dim: #9ca3af;
   --accent-green: #10b981;
-  --accent-orange: #ea580c;
 }
 
 * {
@@ -27,6 +25,7 @@ body, html {
   background-color: var(--viewer-bg);
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
   color: var(--text-light);
+  -webkit-font-smoothing: antialiased;
 }
 
 .viewer-app {
@@ -37,13 +36,15 @@ body, html {
   position: relative;
 }
 
-/* Clean Top Toolbar */
+/* Minimal Dark Topbar */
 .viewer-topbar {
-  min-height: 48px;
+  min-height: 46px;
   padding: 6px 10px;
   padding-top: max(6px, env(safe-area-inset-top));
   background: var(--topbar-bg);
-  border-bottom: 1px solid var(--border-dark);
+  border-bottom: 1px solid var(--border-subtle);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -63,13 +64,14 @@ body, html {
 .btn-back {
   display: inline-flex;
   align-items: center;
-  padding: 6px 10px;
-  border-radius: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
   background: var(--surface);
-  border: 1px solid var(--border-dark);
+  border: 1px solid var(--border-subtle);
   color: var(--text-light);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
@@ -88,7 +90,7 @@ body, html {
 
 .doc-title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -110,43 +112,48 @@ body, html {
 
 .btn-pill {
   height: 30px;
-  padding: 0 8px;
-  border-radius: 7px;
+  padding: 0 9px;
+  border-radius: 6px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
   transition: all 0.15s ease;
 }
 
-.btn-lock {
-  background: var(--surface);
-  border: 1px solid var(--border-dark);
-  color: var(--text-dim);
+.lock-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-dim);
 }
 
 .btn-lock.active {
-  background: rgba(16, 185, 129, 0.18);
-  border-color: rgba(16, 185, 129, 0.55);
-  color: #6ee7b7;
+  color: var(--text-light);
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.btn-lock.active .lock-dot {
+  background: var(--accent-green);
 }
 
 .btn-mode-toggle {
-  background: rgba(59, 130, 246, 0.18);
-  border: 1px solid rgba(59, 130, 246, 0.5);
-  color: #bfdbfe;
+  color: var(--text-light);
 }
 
 .btn-tool {
   background: var(--surface);
-  border: 1px solid var(--border-dark);
+  border: 1px solid var(--border-subtle);
   color: var(--text-light);
   width: 30px;
   height: 30px;
-  border-radius: 7px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -155,7 +162,7 @@ body, html {
   text-decoration: none;
 }
 
-/* Main Canvas Viewport (Scrollable in both axes when zoomed!) */
+/* Main Canvas Viewport */
 .canvas-viewport {
   flex: 1;
   overflow: auto;
@@ -171,10 +178,9 @@ body, html {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 8px 6px 128px 6px;
+  padding: 8px 6px 124px 6px;
 }
 
-/* When zoomed larger than screen width, align left so full width is scrollable */
 .canvas-stage.zoomed {
   justify-content: flex-start;
   width: max-content;
@@ -182,8 +188,8 @@ body, html {
 
 #pdf-canvas {
   background-color: #ffffff;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
-  border-radius: 4px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+  border-radius: 3px;
   flex-shrink: 0;
   display: block;
 }
@@ -209,19 +215,18 @@ body, html {
   color: var(--text-dim);
   text-align: center;
   z-index: 60;
-  background: rgba(15, 23, 42, 0.94);
-  padding: 22px 20px;
-  border-radius: 16px;
-  border: 1px solid var(--border-dark);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  background: rgba(17, 19, 24, 0.94);
+  padding: 20px 22px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
   max-width: 86%;
 }
 
 .spinner {
-  width: 34px;
-  height: 34px;
-  border: 3px solid rgba(255, 255, 255, 0.12);
-  border-top-color: var(--accent-blue);
+  width: 28px;
+  height: 28px;
+  border: 2.5px solid rgba(255, 255, 255, 0.12);
+  border-top-color: #ffffff;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -231,9 +236,9 @@ body, html {
 }
 
 .progress-container {
-  width: 220px;
-  height: 6px;
-  background: #334155;
+  width: 200px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
   border-radius: 9999px;
   overflow: hidden;
   margin: 4px 0;
@@ -242,42 +247,40 @@ body, html {
 #progress-bar {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #3b82f6, #10b981);
+  background: #ffffff;
   transition: width 0.2s ease;
 }
 
 .btn-fallback-action {
   display: inline-block;
-  padding: 8px 14px;
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: #ffffff;
+  padding: 7px 14px;
+  background: #ffffff;
+  color: #111318;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   border-radius: 9999px;
   text-decoration: none;
-  box-shadow: 0 4px 10px rgba(245, 158, 11, 0.4);
   margin-top: 6px;
 }
 
 /* Lightweight Toast */
 .viewer-toast {
   position: fixed;
-  top: 60px;
+  top: 58px;
   left: 50%;
-  transform: translateX(-50%) translateY(-8px);
-  background: rgba(15, 23, 42, 0.92);
-  color: #f8fafc;
-  border: 1px solid #475569;
-  padding: 6px 14px;
+  transform: translateX(-50%) translateY(-6px);
+  background: rgba(17, 19, 24, 0.92);
+  color: #f3f4f6;
+  border: 1px solid var(--border-subtle);
+  padding: 5px 12px;
   border-radius: 9999px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   opacity: 0;
   pointer-events: none;
-  transition: all 0.2s ease;
+  transition: all 0.18s ease;
   z-index: 120;
   white-space: nowrap;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
 }
 
 .viewer-toast.show {
@@ -285,7 +288,7 @@ body, html {
   transform: translateX(-50%) translateY(0);
 }
 
-/* Bottom Thumb-Friendly Dock */
+/* Bottom Dock */
 .viewer-bottom-dock {
   position: fixed;
   left: 0;
@@ -301,59 +304,44 @@ body, html {
   pointer-events: none;
 }
 
-/* Floating Shuttle Pill */
+/* Minimal High-Contrast Shuttle Capsule */
 .shuttle-capsule {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   padding: 7px 16px;
   border-radius: 9999px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  background: #f3f4f6;
+  color: #111318;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
   cursor: pointer;
-  border: 1.5px solid rgba(255, 255, 255, 0.25);
   transition: transform 0.15s ease;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-.shuttle-to-exercise {
-  background: linear-gradient(135deg, #ea580c, #c2410c);
-  color: #ffffff;
-}
-
-.shuttle-to-lecture {
-  background: linear-gradient(135deg, #059669, #047857);
-  color: #ffffff;
 }
 
 .shuttle-capsule:active {
   transform: scale(0.96);
 }
 
-.capsule-icon {
-  font-size: 14px;
-}
-
 .capsule-text {
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
-/* Main Bottom Control Bar */
+/* Bottom Control Bar */
 .bottom-control-bar {
   pointer-events: auto;
   width: 100%;
   max-width: 680px;
-  background: rgba(15, 23, 42, 0.94);
-  border: 1px solid var(--border-dark);
-  border-radius: 14px;
+  background: var(--topbar-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
   padding: 6px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
@@ -373,18 +361,17 @@ body, html {
 }
 
 .dock-btn {
-  height: 34px;
-  border-radius: 8px;
+  height: 32px;
+  border-radius: 6px;
   background: var(--surface);
-  border: 1px solid var(--border-dark);
+  border: 1px solid var(--border-subtle);
   color: var(--text-light);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s;
 }
 
 .dock-btn:active {
@@ -403,20 +390,20 @@ body, html {
 }
 
 .page-input {
-  width: 48px;
-  height: 34px;
+  width: 46px;
+  height: 32px;
   text-align: center;
-  background: #0b1220;
-  border: 1px solid #475569;
-  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
   color: #ffffff;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   outline: none;
 }
 
 .page-input:focus {
-  border-color: var(--accent-blue);
+  border-color: rgba(255, 255, 255, 0.45);
 }
 
 .total-pages {
@@ -426,13 +413,13 @@ body, html {
 }
 
 .dock-zoom-btn {
-  width: 30px;
-  font-size: 15px;
+  width: 28px;
+  font-size: 14px;
 }
 
 .dock-zoom-label {
   padding: 0 7px;
   font-size: 11px;
-  min-width: 44px;
-  color: #cbd5e1;
+  min-width: 42px;
+  color: var(--text-dim);
 }

@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#0f172a">
-  <title>Maki Math · 考研数学阅读器</title>
-  <link rel="stylesheet" href="css/viewer.css?v=4.0">
+  <meta name="theme-color" content="#111318">
+  <title>Maki Math · 阅读器</title>
+  <link rel="stylesheet" href="css/viewer.css?v=5.0">
   <script src="lib/pdfjs/pdf.min.js"></script>
 </head>
 <body>
   <div class="viewer-app">
-    <!-- Clean Mobile Topbar -->
+    <!-- Minimal Dark Topbar -->
     <header class="viewer-topbar">
       <div class="topbar-left">
         <a href="index.html" class="btn-back" aria-label="返回索引">‹ 索引</a>
@@ -22,43 +22,43 @@
         </div>
       </div>
       <div class="topbar-right">
-        <button type="button" class="btn-pill btn-lock active" id="btn-swipe-lock" title="防误触锁定：开启后仅按钮翻页，滑动不会误翻页">🔒 防误触</button>
-        <button type="button" class="btn-pill btn-mode-toggle" id="btn-mode-toggle" title="在原生PDF与高清Canvas之间切换">📱 原生</button>
+        <button type="button" class="btn-pill btn-lock active" id="btn-swipe-lock" title="防误触锁定：开启后仅按钮翻页，滑动不会误翻页">
+          <span class="lock-dot"></span>
+          <span id="lock-label">防误触</span>
+        </button>
+        <button type="button" class="btn-pill btn-mode-toggle" id="btn-mode-toggle" title="在原生PDF与高清Canvas之间切换">原生</button>
         <a class="btn-tool" id="btn-native-open" target="_blank" title="浏览器新窗口打开原PDF">↗</a>
       </div>
     </header>
 
-    <!-- Main Canvas Viewport (No accidental edge-tap zones!) -->
+    <!-- Main Canvas Viewport -->
     <main class="canvas-viewport" id="canvas-viewport">
       <div class="canvas-stage" id="canvas-stage">
         <canvas id="pdf-canvas"></canvas>
       </div>
       <iframe id="native-frame"></iframe>
 
-      <!-- Loading Overlay with Progress -->
+      <!-- Loading Overlay -->
       <div class="loading-overlay" id="loading-overlay">
         <div class="spinner"></div>
-        <div id="loading-text" style="font-size:13px;font-weight:600;color:#f8fafc;">正在从云端加载原书...</div>
+        <div id="loading-text" style="font-size:13px;font-weight:600;color:#f3f4f6;">正在加载原书...</div>
         <div class="progress-container">
           <div id="progress-bar"></div>
         </div>
-        <div id="loading-hint" style="font-size:11px;color:#94a3b8;">首开需缓冲原书，请稍候...</div>
-        <a id="btn-slow-fallback" href="#" class="btn-fallback-action" style="display:none;">🚀 慢？点此用手机原生引擎秒开</a>
+        <div id="loading-hint" style="font-size:11px;color:#9ca3af;">首开需缓冲原书，请稍候</div>
+        <a id="btn-slow-fallback" href="#" class="btn-fallback-action" style="display:none;">切换原生模式打开此页</a>
       </div>
     </main>
 
     <!-- Toast Notification -->
     <div id="viewer-toast" class="viewer-toast" aria-live="polite"></div>
 
-    <!-- Bottom Thumb-Friendly Dock (Shuttle + Page Nav + Zoom) -->
+    <!-- Bottom Thumb-Friendly Dock -->
     <footer class="viewer-bottom-dock" id="viewer-bottom-dock">
-      <!-- Floating Shuttle Capsule -->
       <button type="button" id="shuttle-capsule" class="shuttle-capsule">
-        <span id="capsule-icon" class="capsule-icon">⇄</span>
-        <span id="capsule-text" class="capsule-text">穿梭对应真题/讲义</span>
+        <span id="capsule-text" class="capsule-text">跳转对应真题/讲义</span>
       </button>
 
-      <!-- Main Control Bar -->
       <div class="bottom-control-bar">
         <div class="nav-group">
           <button type="button" class="dock-btn dock-page-btn" id="btn-prev" aria-label="上一页">‹ 上页</button>
@@ -78,6 +78,6 @@
     </footer>
   </div>
 
-  <script src="js/viewer.js?v=4.0"></script>
+  <script src="js/viewer.js?v=5.0"></script>
 </body>
 </html>

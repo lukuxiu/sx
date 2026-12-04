@@ -1,5 +1,5 @@
 /**
- * Universal Mobile PDF Reader - Anti-Misoperation Edition (v4.0)
+ * Universal Mobile PDF Reader - Minimalist Anti-Misoperation Edition (v5.0)
  * - Default swipe-lock prevents accidental page turns while scrolling/holding
  * - Strict horizontal gesture guard when swipe mode is manually enabled
  * - Real zoomable & scrollable Canvas stage + double-tap quick zoom
@@ -8,7 +8,6 @@
 (function () {
   'use strict';
 
-  // Configure PDF.js worker
   if (window.pdfjsLib) {
     try {
       const workerUrl = new URL('lib/pdfjs/pdf.worker.min.js', window.location.href).href;
@@ -18,7 +17,6 @@
     }
   }
 
-  // Parse URL Parameters
   const params = new URLSearchParams(window.location.search);
   let currentBook = params.get('book') || 'lecture';
   let currentPage = parseInt(params.get('page'), 10) || 1;
@@ -26,16 +24,13 @@
   let refPage = parseInt(params.get('ref_page'), 10) || 1;
   let docTitle = params.get('title') || '';
 
-  // Mode & Preferences
   let viewMode = localStorage.getItem('maki_view_mode') || 'canvas';
-  // Default TRUE:防误触锁定开启，滑动绝对不会误翻页
   let swipeLocked = localStorage.getItem('maki_swipe_locked') !== 'false';
 
   const pdfDocs = { lecture: null, exercise: null };
   const pdfPaths = { lecture: 'pdf/lecture.pdf', exercise: 'pdf/exercise.pdf' };
-  const bookNames = { lecture: '大串讲 (讲义)', exercise: '真题分类精解' };
+  const bookNames = { lecture: '大串讲', exercise: '真题精解' };
 
-  // State
   let currentPdfDoc = null;
   let totalPages = 1;
   let currentScale = 1.0;
@@ -44,7 +39,6 @@
   let slowWarningTimer = null;
   let toastTimer = null;
 
-  // DOM Elements
   const viewportContainer = document.getElementById('canvas-viewport');
   const canvasStage = document.getElementById('canvas-stage');
   const canvas = document.getElementById('pdf-canvas');
@@ -61,12 +55,12 @@
   const btnSlowFallback = document.getElementById('btn-slow-fallback');
   const btnModeToggle = document.getElementById('btn-mode-toggle');
   const btnSwipeLock = document.getElementById('btn-swipe-lock');
+  const lockLabel = document.getElementById('lock-label');
   const zoomGroup = document.getElementById('zoom-group');
   const toastEl = document.getElementById('viewer-toast');
 
   const shuttleCapsule = document.getElementById('shuttle-capsule');
   const capsuleText = document.getElementById('capsule-text');
-  const capsuleIcon = document.getElementById('capsule-icon');
 
   const btnPrev = document.getElementById('btn-prev');
   const btnNext = document.getElementById('btn-next');
@@ -91,7 +85,7 @@
     const isQQ = ua.includes('qq/') && !ua.includes('mqqbrowser');
     if (isWeChat || isQQ) {
       if (loadingHint) {
-        loadingHint.innerHTML = '⚠️ 微信/QQ内大文件受限，建议右上角 <strong>【···】→【在浏览器打开】</strong>';
+        loadingHint.innerHTML = '微信/QQ内大文件受限，建议右上角【···】→【在浏览器打开】';
         loadingHint.style.color = '#fbbf24';
       }
     }
@@ -101,10 +95,10 @@
     if (!btnSwipeLock) return;
     if (swipeLocked) {
       btnSwipeLock.classList.add('active');
-      btnSwipeLock.textContent = '🔒 防误触';
+      if (lockLabel) lockLabel.textContent = '防误触';
     } else {
       btnSwipeLock.classList.remove('active');
-      btnSwipeLock.textContent = '👆 滑屏翻页';
+      if (lockLabel) lockLabel.textContent = '滑屏';
     }
   }
 
@@ -151,11 +145,11 @@
             const percent = Math.min(100, Math.round((progress.loaded / progress.total) * 100));
             const loadedMb = (progress.loaded / 1024 / 1024).toFixed(1);
             const totalMb = (progress.total / 1024 / 1024).toFixed(1);
-            if (loadingText) loadingText.textContent = `下载进度: ${percent}% (${loadedMb}MB / ${totalMb}MB)`;
+            if (loadingText) loadingText.textContent = `加载进度 ${percent}% (${loadedMb}/${totalMb}MB)`;
             if (progressBar) progressBar.style.width = percent + '%';
           } else if (progress.loaded > 0) {
             const loadedMb = (progress.loaded / 1024 / 1024).toFixed(1);
-            if (loadingText) loadingText.textContent = `已下载: ${loadedMb}MB...`;
+            if (loadingText) loadingText.textContent = `已缓冲 ${loadedMb}MB...`;
           }
         };
 
@@ -179,10 +173,10 @@
       showLoading(true, '在线渲染受限或网络缓慢');
       if (btnSlowFallback) {
         btnSlowFallback.style.display = 'inline-block';
-        btnSlowFallback.textContent = '🚀 点击切换为手机原生模式秒开此页';
+        btnSlowFallback.textContent = '切换手机原生模式打开';
       }
       if (loadingHint) {
-        loadingHint.innerHTML = '部分手机浏览器拦截在线渲染，可点上方按钮或用 <strong>Chrome/Safari/Edge</strong> 打开';
+        loadingHint.innerHTML = '部分手机浏览器拦截在线渲染，可点上方按钮或用 Chrome/Safari 打开';
         loadingHint.style.color = '#f87171';
       }
     } finally {
@@ -205,7 +199,6 @@
       const unscaledViewport = page.getViewport({ scale: 1.0 });
       const cssScale = (containerWidth / unscaledViewport.width) * currentScale;
 
-      // Cap DPR at 2.5 to stay crisp on mobile Retina displays without OOM
       const outputScale = Math.min(window.devicePixelRatio || 1, 2.5);
       const viewport = page.getViewport({ scale: cssScale * outputScale });
 
@@ -276,7 +269,7 @@
     totalPages = currentBook === 'lecture' ? 1105 : 1524;
     totalPagesEl.textContent = `/ ${totalPages}`;
     pageInput.value = currentPage;
-    pageInfoEl.textContent = `第 ${currentPage} 页 (原生模式)`;
+    pageInfoEl.textContent = `第 ${currentPage} 页 · 原生`;
 
     updateHeader();
     updateShuttleCapsule();
@@ -292,7 +285,7 @@
       localStorage.setItem('maki_view_mode', 'native');
       updateModeDisplay();
       renderNativeMode();
-      showToast('已切换为原生模式');
+      showToast('已切换原生模式');
     } else {
       viewMode = 'canvas';
       localStorage.setItem('maki_view_mode', 'canvas');
@@ -301,13 +294,13 @@
       if (canvasStage) canvasStage.style.display = 'flex';
       if (zoomGroup) zoomGroup.style.display = 'flex';
       loadDocument(currentBook, currentPage);
-      showToast('已切换为高清Canvas模式');
+      showToast('已切换高清模式');
     }
   }
 
   function updateModeDisplay() {
     if (btnModeToggle) {
-      btnModeToggle.textContent = viewMode === 'native' ? '🎨 高清' : '📱 原生';
+      btnModeToggle.textContent = viewMode === 'native' ? '高清' : '原生';
     }
   }
 
@@ -316,10 +309,10 @@
     slowWarningTimer = setTimeout(() => {
       if (btnSlowFallback) {
         btnSlowFallback.style.display = 'inline-block';
-        btnSlowFallback.textContent = `🚀 加载较慢？点此原生秒开 P${currentPage}`;
+        btnSlowFallback.textContent = `改用原生模式打开 P${currentPage}`;
       }
       if (loadingHint) {
-        loadingHint.textContent = '若网络较慢，可点击上方按钮改用手机原生引擎打开';
+        loadingHint.textContent = '网络较慢时可点上方按钮用系统原生引擎打开';
       }
     }, 3500);
   }
@@ -346,13 +339,9 @@
   function updateShuttleCapsule() {
     if (!shuttleCapsule) return;
     if (currentBook === 'lecture') {
-      shuttleCapsule.className = 'shuttle-capsule shuttle-to-exercise';
-      capsuleIcon.textContent = '📝';
-      capsuleText.textContent = `穿梭至对应真题 P${refPage}`;
+      capsuleText.textContent = `跳转对应真题 P${refPage}`;
     } else {
-      shuttleCapsule.className = 'shuttle-capsule shuttle-to-lecture';
-      capsuleIcon.textContent = '📖';
-      capsuleText.textContent = `穿梭至对应讲义 P${refPage}`;
+      capsuleText.textContent = `跳转对应讲义 P${refPage}`;
     }
   }
 
@@ -403,7 +392,7 @@
         swipeLocked = !swipeLocked;
         localStorage.setItem('maki_swipe_locked', String(swipeLocked));
         updateSwipeLockUI();
-        showToast(swipeLocked ? '🔒 已锁定：滑动不会误翻页' : '👆 已开启严格横滑翻页');
+        showToast(swipeLocked ? '已锁定：滑动不会误翻页' : '已开启严格横滑翻页');
       });
     }
 
@@ -442,7 +431,6 @@
       });
     }
 
-    // Keyboard navigation on desktop
     document.addEventListener('keydown', (e) => {
       if (document.activeElement === pageInput) return;
       if (e.key === 'ArrowLeft') goToPage(currentPage - 1);
@@ -474,7 +462,6 @@
           startY = e.touches[0].clientY;
           startTime = Date.now();
         } else {
-          // Multi-touch cancels any swipe detection immediately
           isSingleTouch = false;
         }
       }, { passive: true });
@@ -487,7 +474,6 @@
         const dy = endY - startY;
         const dt = Date.now() - startTime;
 
-        // 1. Double-tap to toggle 100% <-> 160% zoom
         if (Math.abs(dx) < 14 && Math.abs(dy) < 14 && dt < 260) {
           const now = Date.now();
           if (now - lastTapTime < 300) {
@@ -505,7 +491,6 @@
           return;
         }
 
-        // 2. Strict Horizontal Swipe Guard (ONLY when swipe lock is manually OFF and NOT zoomed)
         if (swipeLocked) return;
         if (currentScale > 1.05) return;
         if (dt > 450) return;
