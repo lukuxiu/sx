@@ -1,6 +1,6 @@
 /**
- * Maki Math · 考研数学资料搜索引擎 (v5.0 Minimalist Edition)
- * 学科章节分块导航 × 真题三元组精准检索引擎
+ * Maki Math · 考研数学资料搜索引擎 (v6.0)
+ * 学科章节分块 × 套卷直达 × 待复盘星标 × 三元组精准检索
  */
 
 (function () {
@@ -17,6 +17,17 @@
     math2: '数二',
     math3: '数三'
   };
+
+  const PAPER_KEY_TO_FULL = {
+    math1: '数学一',
+    math2: '数学二',
+    math3: '数学三'
+  };
+
+  const STAR_KEY = 'maki_starred_items';
+  const EXAM_KEY = 'maki_exam_filter';
+  const SESSION_KEY = 'maki_index_state';
+  const RECENT_KEY = 'maki_math_recent_history';
 
   // Safe Pinyin Acronym Map
   const PINYIN_MAP = {
@@ -48,13 +59,18 @@
   const state = {
     activeSubject: 'all',     // 'all' | 'gaoshu' | 'xiandai' | 'gailv' | 'guide'
     activeSection: 'all',     // 'all' | section.id
-    viewPerspective: 'all',   // 'all' | 'lecture' | 'exercise'
+    viewPerspective: 'all',   // 'all' | 'lecture' | 'exercise' | 'paper'
     examFilter: 'all',        // 'all' | 'math1' | 'math2' | 'math3'
+    paperYear: null,          // e.g. 2026
+    paperType: 'math1',       // 'math1' | 'math2' | 'math3' (when examFilter === 'all')
     tagFilter: 'all',         // 'all' | 'top_diff' | 'key' | 'zero' | 'math1_only'
+    onlyHard: false,          // 4-5 star questions filter
+    onlyStarred: false,       // starred items filter
     searchQuery: '',
     data: window.MAKI_MATH_DATA || null,
     expandedLectures: new Set(),
-    collapsedLectures: new Set()
+    collapsedLectures: new Set(),
+    starredSet: new Set()
   };
 
   // DOM Elements
@@ -68,16 +84,22 @@
   const locNum = document.getElementById('loc-num');
   const locGo = document.getElementById('loc-go');
 
+  const subjectNavWrapper = document.getElementById('subject-nav-wrapper');
   const subjectTabsEl = document.getElementById('subject-tabs');
+  const paperViewArea = document.getElementById('paper-view-area');
   const sectionBlocksArea = document.getElementById('section-blocks-area');
 
   const viewChips = document.querySelectorAll('.chip-view');
   const examSelect = document.getElementById('exam-select');
-  const examChips = document.querySelectorAll('.chip-exam');
   const filterToggleBtn = document.getElementById('filter-toggle-btn');
   const filterDot = document.getElementById('filter-dot');
   const tagFilterDrawer = document.getElementById('tag-filter-drawer');
   const tagChips = document.querySelectorAll('.chip-tag');
+  const btnFilterHard = document.getElementById('btn-filter-hard');
+  const btnFilterStarred = document.getElementById('btn-filter-starred');
+  const btnExportStars = document.getElementById('btn-export-stars');
+  const btnImportStars = document.getElementById('btn-import-stars');
+
   const hotTags = document.querySelectorAll('.hot-tag');
   const contentArea = document.getElementById('content-area');
   const searchResultsArea = document.getElementById('search-results');
@@ -108,9 +130,191 @@
     return safe;
   }
 
-  // 1. Recent History Management
-  const RECENT_KEY = 'maki_math_recent_history';
+  // 0. Hydrate Deduplicated Dataset (Rebuild lecture.questions from top-level questions)
+  function hydrateData(data) {
+    if (!data || !Array.isArray(data.lectures) || !Array.isArray(data.questions)) return;
+    const map = {};
+    data.lectures.forEach(l => {
+      if (!Array.isArray(l.questions)) {
+        l.questions = [];
+      }
+      map[l.id] = l;
+    });
+    const needsFill = data.lectures.every(l => l.questions.length === 0);
+    if (needsFill) {
+      data.questions.forEach(q => {
+        const lec = map[q.lecture_id];
+        if (lec) lec.questions.push(q);
+      });
+    }
+  }
 
+  // 1. Starred Review Bookmarks (Pure LocalStorage, shared with viewer.js)
+  function loadStars() {
+    try {
+      const raw = localStorage.getItem(STAR_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      state.starredSet = new Set(Array.isArray(arr) ? arr : []);
+    } catch (e) {
+      state.starredSet = new Set();
+    }
+    updateStarFilterCount();
+  }
+
+  function saveStars() {
+    try {
+      localStorage.setItem(STAR_KEY, JSON.stringify([...state.starredSet]));
+    } catch (e) {}
+    updateStarFilterCount();
+  }
+
+  function isStarred(key) {
+    return state.starredSet.has(key);
+  }
+
+  function toggleStar(key) {
+    if (!key) return false;
+    if (state.starredSet.has(key)) {
+      state.starredSet.delete(key);
+    } else {
+      state.starredSet.add(key);
+    }
+    saveStars();
+    return state.starredSet.has(key);
+  }
+
+  function updateStarFilterCount() {
+    if (btnFilterStarred) {
+      btnFilterStarred.textContent = `已标星 (${state.starredSet.size})`;
+    }
+  }
+
+  function renderStarButton(key, titleLabel) {
+    const active = isStarred(key);
+    return `<button type="button" class="btn-star ${active ? 'starred' : ''}" data-star-key="${escapeHtml(key)}" aria-label="${active ? '取消标星' : '标星待复盘'}" title="${escapeHtml(titleLabel || '标星待复盘')}">${active ? '★' : '☆'}</button>`;
+  }
+
+  function syncVisibleStarButtons() {
+    document.querySelectorAll('.btn-star[data-star-key]').forEach(btn => {
+      const active = isStarred(btn.dataset.starKey);
+      btn.classList.toggle('starred', active);
+      btn.textContent = active ? '★' : '☆';
+    });
+  }
+
+  function exportStars() {
+    if (state.starredSet.size === 0) {
+      window.alert('当前还没有标星的题目或讲义。');
+      return;
+    }
+    const payload = [...state.starredSet].join(',');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(payload).then(() => {
+        window.alert(`已复制 ${state.starredSet.size} 条标星备份码到剪贴板：\n${payload}`);
+      }).catch(() => {
+        window.prompt('复制以下标星备份码保存：', payload);
+      });
+    } else {
+      window.prompt('复制以下标星备份码保存：', payload);
+    }
+  }
+
+  function importStars() {
+    const raw = window.prompt('粘贴之前导出的标星备份码（如 q:5.5,l:10 ）：', '');
+    if (!raw) return;
+    const matches = raw.match(/\b(?:q:\d+\.\d+|l:\d+)\b/gi);
+    if (!matches || matches.length === 0) {
+      window.alert('未识别到有效的标星编码（格式示例：q:5.5,l:10）。');
+      return;
+    }
+    let added = 0;
+    matches.forEach(item => {
+      const normalized = item.toLowerCase();
+      if (!state.starredSet.has(normalized)) {
+        state.starredSet.add(normalized);
+        added++;
+      }
+    });
+    saveStars();
+    syncVisibleStarButtons();
+    if (state.onlyStarred) handleSearchOrFilter();
+    window.alert(`导入成功：新增 ${added} 条，当前共 ${state.starredSet.size} 条标星。`);
+  }
+
+  // 2. State Persistence (Exam choice in localStorage; UI & Scroll in sessionStorage)
+  function saveExamPreference() {
+    try {
+      localStorage.setItem(EXAM_KEY, state.examFilter);
+    } catch (e) {}
+  }
+
+  function saveSessionState(overrideScrollY) {
+    try {
+      const payload = {
+        activeSubject: state.activeSubject,
+        activeSection: state.activeSection,
+        viewPerspective: state.viewPerspective,
+        paperYear: state.paperYear,
+        paperType: state.paperType,
+        tagFilter: state.tagFilter,
+        onlyHard: state.onlyHard,
+        onlyStarred: state.onlyStarred,
+        searchQuery: state.searchQuery,
+        expandedLectures: [...state.expandedLectures],
+        collapsedLectures: [...state.collapsedLectures],
+        scrollY: typeof overrideScrollY === 'number' ? overrideScrollY : window.scrollY
+      };
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload));
+    } catch (e) {}
+  }
+
+  function restorePersistedState() {
+    let savedScrollY = 0;
+    try {
+      const savedExam = localStorage.getItem(EXAM_KEY);
+      if (savedExam && ['all', 'math1', 'math2', 'math3'].includes(savedExam)) {
+        state.examFilter = savedExam;
+      }
+    } catch (e) {}
+
+    try {
+      const raw = sessionStorage.getItem(SESSION_KEY);
+      if (raw) {
+        const s = JSON.parse(raw);
+        if (s.activeSubject) state.activeSubject = s.activeSubject;
+        if (s.activeSection) state.activeSection = s.activeSection;
+        if (s.viewPerspective && ['all', 'lecture', 'exercise', 'paper'].includes(s.viewPerspective)) {
+          state.viewPerspective = s.viewPerspective;
+        }
+        if (s.paperYear) state.paperYear = s.paperYear;
+        if (s.paperType && ['math1', 'math2', 'math3'].includes(s.paperType)) state.paperType = s.paperType;
+        if (s.tagFilter) state.tagFilter = s.tagFilter;
+        state.onlyHard = Boolean(s.onlyHard);
+        state.onlyStarred = Boolean(s.onlyStarred);
+        if (typeof s.searchQuery === 'string') state.searchQuery = s.searchQuery;
+        if (Array.isArray(s.expandedLectures)) state.expandedLectures = new Set(s.expandedLectures);
+        if (Array.isArray(s.collapsedLectures)) state.collapsedLectures = new Set(s.collapsedLectures);
+        if (typeof s.scrollY === 'number') savedScrollY = s.scrollY;
+      }
+    } catch (e) {}
+
+    // Sync restored state to static controls
+    if (searchInput) {
+      searchInput.value = state.searchQuery;
+      if (searchClear) searchClear.style.display = state.searchQuery ? 'flex' : 'none';
+    }
+    if (examSelect) {
+      examSelect.value = state.examFilter;
+    }
+    viewChips.forEach(c => c.classList.toggle('active', c.dataset.view === state.viewPerspective));
+    tagChips.forEach(c => c.classList.toggle('active', c.dataset.tag === state.tagFilter));
+    if (btnFilterHard) btnFilterHard.classList.toggle('active', state.onlyHard);
+    if (btnFilterStarred) btnFilterStarred.classList.toggle('active', state.onlyStarred);
+
+    return savedScrollY;
+  }
+
+  // 3. Recent History Management
   function getRecentHistory() {
     try {
       const raw = localStorage.getItem(RECENT_KEY);
@@ -155,7 +359,7 @@
     `).join('');
   }
 
-  // 2. In-App Browser Notice (Only inside WeChat/QQ)
+  // 4. In-App Browser Notice (Only inside WeChat/QQ)
   function checkInAppBrowser() {
     const ua = navigator.userAgent.toLowerCase();
     const isWeChat = ua.includes('micromessenger');
@@ -168,7 +372,7 @@
     }
   }
 
-  // 3. Theme Management
+  // 5. Theme Management
   function initTheme() {
     const saved = localStorage.getItem('maki_theme');
     if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
@@ -193,7 +397,7 @@
     if (themeToggle) themeToggle.innerHTML = isDark ? SUN_SVG : MOON_SVG;
   }
 
-  // 4. Structured Precision Query Parser (零串题核心解析器)
+  // 6. Structured Precision Query Parser
   function parseQuery(rawInput) {
     const raw = (rawInput || '').trim();
     let rest = raw.toLowerCase();
@@ -207,21 +411,18 @@
     rest = rest.replace(/[（\(]/g, ' (').replace(/[）\)]/g, ') ');
     rest = rest.replace(/[・·,，、]/g, ' ');
 
-    // 4.1 Lecture code: L10 / 第10讲
     const mLec = rest.match(/(?:^|\s)(?:l(\d{1,2})|第(\d{1,2})讲)(?=\s|$|[^\d])/i);
     if (mLec) {
       lecNum = parseInt(mLec[1] || mLec[2], 10);
       rest = rest.replace(mLec[0], ' ');
     }
 
-    // 4.2 Dot code: 题5.5 / 5.5 / 40.2
     const mDot = rest.match(/(?:^|\s)题?\s*(\d{1,2}\.\d{1,2})(?=\s|$)/);
     if (mDot) {
       dotCode = mDot[1];
       rest = rest.replace(mDot[0], ' ');
     }
 
-    // 4.3 Year (4-digit or 2-digit before 年/数)
     const mYear4 = rest.match(/(19\d{2}|20[0-2]\d)\s*年?/);
     if (mYear4) {
       year = parseInt(mYear4[1], 10);
@@ -234,14 +435,12 @@
       }
     }
 
-    // 4.4 Paper: 数学一/数一/数1
     const mPaper = rest.match(/数学?[一二三123]/);
     if (mPaper) {
       paper = PAPER_CN_TO_KEY[mPaper[0]] || null;
       rest = rest.replace(mPaper[0], ' ');
     }
 
-    // 4.5 Exam question number
     const mExplicitNum = rest.match(/(?:第|选|选择题|填|填空题|解|解答题|大题|题)\s*\(?(\d{1,2})\)?\s*题?/);
     if (mExplicitNum) {
       qNum = parseInt(mExplicitNum[1], 10);
@@ -288,7 +487,7 @@
     return keywordGroups.every(group => group.some(term => blobLower.includes(term)));
   }
 
-  // 5. Render Primary Underline Subject Tabs (No Emojis)
+  // 7. Primary Underline Subject Tabs
   function renderSubjectTabs() {
     if (!subjectTabsEl || !state.data || !state.data.subjects) return;
     const subjects = state.data.subjects;
@@ -328,10 +527,10 @@
     });
   }
 
-  // 6. Render Secondary Section Blocks Grid
+  // 8. Secondary Section Blocks Grid
   function renderSectionBlocks() {
     if (!sectionBlocksArea || !state.data || !state.data.subjects) return;
-    if (state.searchQuery) {
+    if (state.searchQuery || state.viewPerspective === 'paper') {
       sectionBlocksArea.style.display = 'none';
       return;
     }
@@ -362,9 +561,7 @@
     });
 
     const activeSubjectObj = subjects.find(s => s.id === state.activeSubject);
-    const headerTitle = activeSubjectObj
-      ? `${activeSubjectObj.name} · 章节分块`
-      : '章节分块';
+    const headerTitle = activeSubjectObj ? `${activeSubjectObj.name} · 章节分块` : '章节分块';
 
     let html = `
       <div class="section-blocks-header">
@@ -375,7 +572,7 @@
     `;
 
     blocks.forEach(({ subj, sec, lecCount, qCount, allMath2Skip }) => {
-      if (state.viewPerspective === 'exercise' && qCount === 0) return;
+      if ((state.viewPerspective === 'exercise' || state.onlyHard || state.onlyStarred) && lecCount === 0) return;
       const isActive = state.activeSection === sec.id;
       const isMath2SkipBlock = state.examFilter === 'math2' && allMath2Skip;
       const firstId = sec.lecture_ids[0];
@@ -411,6 +608,7 @@
         state.collapsedLectures.clear();
         renderSectionBlocks();
         renderContent();
+        saveSessionState();
       });
     });
 
@@ -420,6 +618,7 @@
         state.activeSection = 'all';
         renderSectionBlocks();
         renderContent();
+        saveSessionState();
       });
     }
   }
@@ -435,29 +634,48 @@
   }
 
   function getFilteredQuestionsForLecture(lec) {
-    const qs = lec.questions || [];
-    if (state.examFilter === 'all') return qs;
-    return qs.filter(q => Array.isArray(q.papers) && q.papers.includes(state.examFilter));
+    let qs = lec.questions || [];
+    if (state.examFilter !== 'all') {
+      qs = qs.filter(q => Array.isArray(q.papers) && q.papers.includes(state.examFilter));
+    }
+    if (state.onlyHard) {
+      qs = qs.filter(q => (q.star_count || 0) >= 4);
+    }
+    if (state.onlyStarred) {
+      qs = qs.filter(q => isStarred('q:' + q.code));
+    }
+    return qs;
   }
 
-  // 7. Filter Dot State & Status Banner (Keep UI clean: no noisy banners on normal filter clicks)
   function updateFilterIndicator() {
-    const hasTag = state.tagFilter !== 'all';
-    if (filterDot) filterDot.classList.toggle('visible', hasTag);
-    if (filterToggleBtn) filterToggleBtn.classList.toggle('has-active', hasTag);
+    const hasActive = state.tagFilter !== 'all' || state.onlyHard || state.onlyStarred;
+    if (filterDot) filterDot.classList.toggle('visible', hasActive);
+    if (filterToggleBtn) filterToggleBtn.classList.toggle('has-active', hasActive);
   }
 
-  function updateStatusBanner() {
-    // Only kept for In-App Browser warning; regular mode stays ultra-clean
-  }
-
+  // Main View Switch Controller
   function handleSearchOrFilter() {
+    saveSessionState();
+
     if (state.searchQuery) {
+      if (subjectNavWrapper) subjectNavWrapper.style.display = 'none';
+      if (paperViewArea) paperViewArea.style.display = 'none';
       if (sectionBlocksArea) sectionBlocksArea.style.display = 'none';
       contentArea.style.display = 'none';
       searchResultsArea.style.display = 'block';
       renderSearchResults();
+    } else if (state.viewPerspective === 'paper') {
+      if (subjectNavWrapper) subjectNavWrapper.style.display = 'none';
+      if (sectionBlocksArea) sectionBlocksArea.style.display = 'none';
+      contentArea.style.display = 'none';
+      searchResultsArea.style.display = 'none';
+      if (paperViewArea) {
+        paperViewArea.style.display = 'block';
+        renderPaperView();
+      }
     } else {
+      if (subjectNavWrapper) subjectNavWrapper.style.display = '';
+      if (paperViewArea) paperViewArea.style.display = 'none';
       contentArea.style.display = 'block';
       searchResultsArea.style.display = 'none';
       renderSectionBlocks();
@@ -465,7 +683,134 @@
     }
   }
 
-  // 8. High-Precision Search Results Renderer
+  // 9. Exam Paper View (按年份套卷视图：2010–2026 完整题号顺序)
+  function renderPaperView() {
+    if (!paperViewArea || !state.data) return;
+    const years = state.data.summary.years || [];
+    if (!state.paperYear || !years.includes(state.paperYear)) {
+      state.paperYear = years[0] || 2026;
+    }
+
+    const activePaper = state.examFilter !== 'all' ? state.examFilter : state.paperType;
+    const activePaperFull = PAPER_KEY_TO_FULL[activePaper];
+    const activePaperCn = PAPER_KEY_TO_CN[activePaper];
+    const lectureMap = getLectureMap();
+
+    // Collect questions belonging to (paperYear, activePaper)
+    let paperQuestions = [];
+    state.data.questions.forEach(q => {
+      const ref = (q.refs || []).find(r => r.year === state.paperYear && r.paper === activePaper);
+      if (!ref) return;
+      if (state.onlyHard && (q.star_count || 0) < 4) return;
+      if (state.onlyStarred && !isStarred('q:' + q.code)) return;
+      paperQuestions.push({ q, num: ref.num, lec: lectureMap[q.lecture_id] || {} });
+    });
+
+    paperQuestions.sort((a, b) => a.num - b.num);
+
+    // Build Year Selector Bar
+    let html = `
+      <div class="paper-year-bar">
+        ${years.map(y => `
+          <button type="button" class="paper-year-pill ${y === state.paperYear ? 'active' : ''}" data-year="${y}">${y}</button>
+        `).join('')}
+      </div>
+      <div class="paper-meta-row">
+        <div class="paper-meta-text">${state.paperYear}年 · ${activePaperFull} · ${paperQuestions.length} 题</div>
+        <div class="paper-switch-pills">
+          ${['math1', 'math2', 'math3'].map(pk => `
+            <button type="button" class="paper-switch-pill ${pk === activePaper ? 'active' : ''}" data-paper="${pk}">${PAPER_KEY_TO_CN[pk]}</button>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    if (paperQuestions.length === 0) {
+      html += `<div class="empty-state">当前筛选条件下该套卷无匹配题目</div>`;
+      paperViewArea.innerHTML = html;
+      bindPaperViewEvents();
+      return;
+    }
+
+    // Group into Choice / Fill-blank / Free-response based on 2021 exam reform
+    const groups = state.paperYear >= 2021
+      ? [
+          { title: '选择题 (1–10)', items: paperQuestions.filter(x => x.num >= 1 && x.num <= 10) },
+          { title: '填空题 (11–16)', items: paperQuestions.filter(x => x.num >= 11 && x.num <= 16) },
+          { title: '解答题 (17–22)', items: paperQuestions.filter(x => x.num >= 17) }
+        ]
+      : [
+          { title: '选择题 (1–8)', items: paperQuestions.filter(x => x.num >= 1 && x.num <= 8) },
+          { title: '填空题 (9–14)', items: paperQuestions.filter(x => x.num >= 9 && x.num <= 14) },
+          { title: '解答题 (15–23)', items: paperQuestions.filter(x => x.num >= 15) }
+        ];
+
+    groups.forEach(grp => {
+      if (grp.items.length === 0) return;
+      html += `
+        <div class="paper-group">
+          <div class="paper-group-title">${grp.title}</div>
+          <div class="paper-q-list">
+            ${grp.items.map(({ q, num, lec }) => {
+              const paperCtx = `&mode=paper&year=${state.paperYear}&paper=${activePaper}&qnum=${num}`;
+              const qTitle = `${state.paperYear}${activePaperCn}(${num}) ${q.title}`;
+              const qJumpUrl = `viewer.html?book=exercise&page=${q.doc2_page}&ref_book=lecture&ref_page=${q.doc1_page}&title=${encodeURIComponent(qTitle)}${paperCtx}`;
+              const lecJumpUrl = `viewer.html?book=lecture&page=${q.doc1_page}&ref_book=exercise&ref_page=${q.doc2_page}&title=${encodeURIComponent((q.subtopic_code || lec.code || '') + ' ' + (q.subtopic_title || lec.title || ''))}`;
+              return `
+                <div class="paper-q-row">
+                  <div class="paper-q-left">
+                    <span class="paper-q-num">(${num})</span>
+                    <div class="paper-q-info">
+                      <div class="paper-q-title">${escapeHtml(q.title)}</div>
+                      <div class="paper-q-sub">${escapeHtml(lec.code || '')} ${escapeHtml(q.subtopic_title || lec.title || '')} · ${q.stars || ''}</div>
+                    </div>
+                  </div>
+                  <div class="paper-q-right">
+                    ${renderStarButton('q:' + q.code, '标星待复盘')}
+                    <a class="btn-item-primary" href="${qJumpUrl}" title="${escapeHtml(qTitle)}">真题 P${q.doc2_page}</a>
+                    <a class="btn-item-ghost" href="${lecJumpUrl}" title="讲义 P${q.doc1_page}">讲义 P${q.doc1_page}</a>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    });
+
+    paperViewArea.innerHTML = html;
+    bindPaperViewEvents();
+    bindCardDynamicEvents(paperViewArea);
+  }
+
+  function bindPaperViewEvents() {
+    if (!paperViewArea) return;
+    paperViewArea.querySelectorAll('.paper-year-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.paperYear = parseInt(btn.dataset.year, 10);
+        saveSessionState();
+        renderPaperView();
+      });
+    });
+
+    paperViewArea.querySelectorAll('.paper-switch-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pk = btn.dataset.paper;
+        state.paperType = pk;
+        // Also sync examFilter if currently filtered to a specific paper
+        if (state.examFilter !== 'all') {
+          state.examFilter = pk;
+          if (examSelect) examSelect.value = pk;
+          saveExamPreference();
+          renderSubjectTabs();
+        }
+        saveSessionState();
+        renderPaperView();
+      });
+    });
+  }
+
+  // 10. High-Precision Search Results Renderer
   function renderSearchResults() {
     const rawQuery = state.searchQuery.trim();
     if (!rawQuery) {
@@ -490,6 +835,8 @@
       if (effectivePaper && !(Array.isArray(q.papers) && q.papers.includes(effectivePaper))) {
         return;
       }
+      if (state.onlyHard && (q.star_count || 0) < 4) return;
+      if (state.onlyStarred && !isStarred('q:' + q.code)) return;
 
       let matchedRef = null;
       if (parsed.hasExamStructured) {
@@ -551,6 +898,7 @@
 
     const isPureExamLookup = parsed.hasExamStructured && parsed.keywordGroups.length === 0 && parsed.lecNum === null && parsed.dotCode === null;
     const matchedLectures = isPureExamLookup ? [] : lectures.filter(l => {
+      if (state.onlyStarred && !isStarred('l:' + l.id)) return false;
       if (parsed.lecNum !== null && l.id !== parsed.lecNum) return false;
       if (parsed.dotCode !== null) {
         const hasSub = (l.subtopics || []).some(s => s.code === parsed.dotCode);
@@ -561,7 +909,7 @@
     });
 
     const matchedSubtopics = [];
-    if (!isPureExamLookup) {
+    if (!isPureExamLookup && !state.onlyHard && !state.onlyStarred) {
       lectures.forEach(l => {
         if (parsed.lecNum !== null && l.id !== parsed.lecNum) return;
         (l.subtopics || []).forEach(sub => {
@@ -611,7 +959,10 @@
 
         html += `
           <div class="exact-hit-banner">
-            <div class="exact-hit-tag">精准命中 · 题${q.code}</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div class="exact-hit-tag">精准命中 · 题${q.code}</div>
+              ${renderStarButton('q:' + q.code, '标星待复盘')}
+            </div>
             <div class="breadcrumb-trail">
               <span>${escapeHtml(lec.subject_name || '')}</span>
               <span>/</span>
@@ -639,7 +990,7 @@
     }
 
     const showLectures = state.viewPerspective === 'all' || state.viewPerspective === 'lecture';
-    const showQuestions = state.viewPerspective === 'all' || state.viewPerspective === 'exercise';
+    const showQuestions = state.viewPerspective === 'all' || state.viewPerspective === 'exercise' || state.viewPerspective === 'paper';
 
     const questionsBlockHtml = (showQuestions && scoredQuestions.length > 0) ? renderSearchQuestionsBlock(scoredQuestions, parsed) : '';
     const lecturesBlockHtml = (showLectures && matchedLectures.length > 0) ? `
@@ -733,9 +1084,12 @@
             <div class="ref-pills-row">${renderRefPills(q.refs, matchedRef)}</div>
             ${q.keypoint ? `<div class="q-keypoint">${highlightText(q.keypoint, parsed.highlightTerms)}</div>` : ''}
           </div>
-          <div class="q-item-actions">
-            <a class="btn-item-primary" href="${qJumpUrl}" title="${escapeHtml(q.exam + ' ' + q.title)}">真题 P${q.doc2_page}</a>
-            <a class="btn-item-ghost" href="${lecJumpUrl}" title="对应考点讲义 P${q.doc1_page}">讲义 P${q.doc1_page}</a>
+          <div class="q-actions-inline">
+            ${renderStarButton('q:' + q.code, '标星待复盘')}
+            <div class="q-item-actions">
+              <a class="btn-item-primary" href="${qJumpUrl}" title="${escapeHtml(q.exam + ' ' + q.title)}">真题 P${q.doc2_page}</a>
+              <a class="btn-item-ghost" href="${lecJumpUrl}" title="对应考点讲义 P${q.doc1_page}">讲义 P${q.doc1_page}</a>
+            </div>
           </div>
         </div>
       `;
@@ -748,7 +1102,7 @@
     return html;
   }
 
-  // 9. Regular Browsing Mode Grouped by Subject -> Section Blocks -> Lectures
+  // 11. Regular Browsing Mode Grouped by Subject -> Section Blocks -> Lectures
   function renderContent() {
     const subjects = state.data.subjects || [];
     const lectureMap = getLectureMap();
@@ -772,14 +1126,15 @@
       });
     });
 
-    const autoExpandLimit = renderedLectureCount <= 10 ? 999 : 2;
+    const forceOpenQuestions = state.onlyHard || state.onlyStarred;
+    const autoExpandLimit = (state.viewPerspective === 'exercise' || forceOpenQuestions)
+      ? (renderedLectureCount <= 10 ? 999 : 2)
+      : 0;
     let cardSeq = 0;
 
     visibleGroups.forEach(({ subj, sec, filteredLecs }) => {
       const secQCount = filteredLecs.reduce((sum, l) => sum + getFilteredQuestionsForLecture(l).length, 0);
-      const badgeText = state.viewPerspective === 'exercise'
-        ? `${filteredLecs.length} 讲 · ${secQCount} 题`
-        : `${filteredLecs.length} 讲 · ${secQCount} 题`;
+      const badgeText = `${filteredLecs.length} 讲 · ${secQCount} 题`;
 
       html += `
         <div class="part-group" id="sec-${sec.id}">
@@ -793,8 +1148,8 @@
           <div class="part-lectures-list">
             ${filteredLecs.map(l => {
               cardSeq++;
-              const defaultOpenInExercise = state.viewPerspective === 'exercise' && cardSeq <= autoExpandLimit;
-              return renderLectureCard(l, defaultOpenInExercise);
+              const defaultOpen = cardSeq <= autoExpandLimit;
+              return renderLectureCard(l, defaultOpen);
             }).join('')}
           </div>
         </div>
@@ -804,7 +1159,7 @@
     if (!html) {
       html = `
         <div class="empty-state">
-          <div>当前筛选条件下无对应资料</div>
+          <div>${state.onlyStarred ? '暂无已标星资料，可在题目或讲义右侧点击 ☆ 收藏' : '当前筛选条件下无对应资料'}</div>
         </div>
       `;
     }
@@ -816,6 +1171,8 @@
   function matchFilters(lec) {
     const filteredQs = getFilteredQuestionsForLecture(lec);
     if (state.viewPerspective === 'exercise' && filteredQs.length === 0) return false;
+    if (state.onlyHard && filteredQs.length === 0) return false;
+    if (state.onlyStarred && !isStarred('l:' + lec.id) && filteredQs.length === 0) return false;
 
     if (state.tagFilter === 'top_diff' && !lec.has_top_diff) return false;
     if (state.tagFilter === 'key' && lec.tag !== '重点讲') return false;
@@ -823,19 +1180,18 @@
     if (state.tagFilter === 'math1_only' && lec.tag !== '仅数一') return false;
 
     if (state.examFilter === 'math2' && lec.is_math2_skip) {
-      if (state.tagFilter !== 'all' || state.viewPerspective === 'exercise') return false;
+      if (state.tagFilter !== 'all' || state.viewPerspective === 'exercise' || state.onlyHard) return false;
     }
 
     return true;
   }
 
-  // Render Clean Lecture Card (No redundant breadcrumbs, no emojis)
-  function renderLectureCard(lec, defaultOpenInExercise = false) {
+  function renderLectureCard(lec, defaultOpen = false) {
     const isMath2Skip = state.examFilter === 'math2' && lec.is_math2_skip;
     const isExerciseView = state.viewPerspective === 'exercise';
     const isLectureView = state.viewPerspective === 'lecture';
 
-    const isExpanded = defaultOpenInExercise
+    const isExpanded = defaultOpen
       ? !state.collapsedLectures.has(lec.id)
       : state.expandedLectures.has(lec.id);
 
@@ -866,7 +1222,7 @@
     let lectureBtnClass = 'btn-primary-soft';
     let exerciseBtnClass = 'btn-primary-soft';
 
-    if (isExerciseView) {
+    if (isExerciseView || state.onlyHard) {
       exerciseBtnClass = 'btn-primary-solid';
       lectureBtnClass = 'btn-secondary-ghost';
     } else if (isLectureView) {
@@ -882,8 +1238,9 @@
               <span class="lec-code">${lec.code}</span>
               <span class="lec-title">${escapeHtml(lec.title)}</span>
             </div>
-            <div class="badges-group">
-              ${tagBadgeHtml}
+            <div class="card-header-right">
+              <div class="badges-group">${tagBadgeHtml}</div>
+              ${renderStarButton('l:' + lec.id, '标星该讲待复盘')}
             </div>
           </div>
 
@@ -910,8 +1267,8 @@
   }
 
   function renderCardDetails(lec, filteredQs) {
-    const isExerciseView = state.viewPerspective === 'exercise';
-    const isLectureView = state.viewPerspective === 'lecture';
+    const isExerciseView = state.viewPerspective === 'exercise' || state.onlyHard || state.onlyStarred;
+    const isLectureView = state.viewPerspective === 'lecture' && !state.onlyHard && !state.onlyStarred;
     let html = '';
 
     if (isExerciseView) {
@@ -931,7 +1288,7 @@
       if (filteredQs.length > 0) {
         html += renderQuestionsListHtml(lec, filteredQs);
       } else {
-        html += `<div style="font-size:12px;color:var(--text-muted);padding:6px 0;">当前卷别下该讲暂无真题</div>`;
+        html += `<div style="font-size:12px;color:var(--text-muted);padding:6px 0;">当前筛选条件下该讲暂无匹配真题</div>`;
       }
       return html;
     }
@@ -1005,9 +1362,12 @@
                 <div class="ref-pills-row">${renderRefPills(q.refs, null)}</div>
                 <div class="q-title">${escapeHtml(q.title)}</div>
               </div>
-              <div class="q-item-actions">
-                <a class="btn-item-primary" href="${qJumpUrl}" title="${escapeHtml(q.exam + ' ' + q.title)}">真题 P${q.doc2_page}</a>
-                <a class="btn-item-ghost" href="${lecJumpUrl}" title="对应考点讲义 P${q.doc1_page}">讲义 P${q.doc1_page}</a>
+              <div class="q-actions-inline">
+                ${renderStarButton('q:' + q.code, '标星待复盘')}
+                <div class="q-item-actions">
+                  <a class="btn-item-primary" href="${qJumpUrl}" title="${escapeHtml(q.exam + ' ' + q.title)}">真题 P${q.doc2_page}</a>
+                  <a class="btn-item-ghost" href="${lecJumpUrl}" title="对应考点讲义 P${q.doc1_page}">讲义 P${q.doc1_page}</a>
+                </div>
               </div>
             </div>
           `;
@@ -1028,6 +1388,20 @@
       header.addEventListener('click', (e) => {
         if (e.target.closest('a') || e.target.closest('button')) return;
         toggleLectureAccordion(header.dataset.id);
+      });
+    });
+
+    container.querySelectorAll('.btn-star[data-star-key]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const active = toggleStar(btn.dataset.starKey);
+        btn.classList.toggle('starred', active);
+        btn.textContent = active ? '★' : '☆';
+        syncVisibleStarButtons();
+        if (state.onlyStarred) {
+          handleSearchOrFilter();
+        }
       });
     });
   }
@@ -1054,9 +1428,10 @@
       state.expandedLectures.add(id);
       state.collapsedLectures.delete(id);
     }
+    saveSessionState();
   }
 
-  // 10. Event Binding & Locator Init
+  // 12. Event Binding & Locator Init
   function initExamLocator() {
     if (!locYear || !state.data || !state.data.summary) return;
     const years = state.data.summary.years || [];
@@ -1141,20 +1516,11 @@
     if (examSelect) {
       examSelect.addEventListener('change', (e) => {
         state.examFilter = e.target.value;
+        saveExamPreference();
         renderSubjectTabs();
         handleSearchOrFilter();
       });
     }
-
-    examChips.forEach(chip => {
-      chip.addEventListener('click', () => {
-        examChips.forEach(c => c.classList.remove('active'));
-        chip.classList.add('active');
-        state.examFilter = chip.dataset.exam;
-        renderSubjectTabs();
-        handleSearchOrFilter();
-      });
-    });
 
     if (filterToggleBtn && tagFilterDrawer) {
       filterToggleBtn.addEventListener('click', () => {
@@ -1173,13 +1539,36 @@
       });
     });
 
+    if (btnFilterHard) {
+      btnFilterHard.addEventListener('click', () => {
+        state.onlyHard = !state.onlyHard;
+        btnFilterHard.classList.toggle('active', state.onlyHard);
+        updateFilterIndicator();
+        handleSearchOrFilter();
+      });
+    }
+
+    if (btnFilterStarred) {
+      btnFilterStarred.addEventListener('click', () => {
+        state.onlyStarred = !state.onlyStarred;
+        btnFilterStarred.classList.toggle('active', state.onlyStarred);
+        updateFilterIndicator();
+        handleSearchOrFilter();
+      });
+    }
+
+    if (btnExportStars) btnExportStars.addEventListener('click', exportStars);
+    if (btnImportStars) btnImportStars.addEventListener('click', importStars);
+
     if (recentClearBtn) {
       recentClearBtn.addEventListener('click', clearRecentHistory);
     }
 
+    // Record recent history and current scroll position before navigating to viewer
     document.addEventListener('click', (e) => {
       const target = e.target.closest('a[href*="viewer.html"]');
       if (target) {
+        saveSessionState(window.scrollY);
         const url = target.getAttribute('href');
         const title = target.getAttribute('title') || target.innerText.trim();
         const pageMatch = url.match(/[?&]page=(\d+)/);
@@ -1194,6 +1583,19 @@
         });
       }
     });
+
+    window.addEventListener('pagehide', () => {
+      saveSessionState(window.scrollY);
+    });
+
+    // Re-sync stars if user toggled star inside viewer and navigated back via bfcache
+    window.addEventListener('pageshow', (e) => {
+      loadStars();
+      syncVisibleStarButtons();
+      if (e.persisted && state.onlyStarred) {
+        handleSearchOrFilter();
+      }
+    });
   }
 
   function init() {
@@ -1202,15 +1604,23 @@
       return;
     }
 
+    hydrateData(state.data);
+    loadStars();
     initTheme();
+    const savedScrollY = restorePersistedState();
     initExamLocator();
     bindEvents();
     checkInAppBrowser();
     updateFilterIndicator();
     renderSubjectTabs();
     renderRecentSection();
-    renderSectionBlocks();
-    renderContent();
+    handleSearchOrFilter();
+
+    if (savedScrollY > 0) {
+      requestAnimationFrame(() => {
+        window.scrollTo(0, savedScrollY);
+      });
+    }
   }
 
   document.addEventListener('DOMContentLoaded', init);

@@ -1,12 +1,15 @@
 /**
- * Universal Mobile PDF Reader - Minimalist Anti-Misoperation Edition (v5.0)
- * - Default swipe-lock prevents accidental page turns while scrolling/holding
- * - Strict horizontal gesture guard when swipe mode is manually enabled
- * - Real zoomable & scrollable Canvas stage + double-tap quick zoom
+ * Universal Mobile PDF Reader - Study Workflow Edition (v6.0)
+ * - HTTP Range chunked streaming (disableAutoFetch: true) for fast single-page open
+ * - Live index context: auto-updates title, shuttle target, prev/next item, and star toggle
+ * - Default swipe-lock + Fit-Page default + double-tap 160% zoom
  */
 
 (function () {
   'use strict';
+
+  const STAR_KEY = 'maki_starred_items';
+  const PAPER_KEY_TO_CN = { math1: '数一', math2: '数二', math3: '数三' };
 
   if (window.pdfjsLib) {
     try {
@@ -20,9 +23,15 @@
   const params = new URLSearchParams(window.location.search);
   let currentBook = params.get('book') || 'lecture';
   let currentPage = parseInt(params.get('page'), 10) || 1;
+  const hasExplicitRef = params.has('ref_page');
   let refBook = params.get('ref_book') || (currentBook === 'lecture' ? 'exercise' : 'lecture');
   let refPage = parseInt(params.get('ref_page'), 10) || 1;
   let docTitle = params.get('title') || '';
+
+  const paperMode = params.get('mode') === 'paper';
+  const paperYear = parseInt(params.get('year'), 10) || null;
+  const paperKey = params.get('paper') || null;
+  let paperQNum = parseInt(params.get('qnum'), 10) || null;
 
   let viewMode = localStorage.getItem('maki_view_mode') || 'canvas';
   let swipeLocked = localStorage.getItem('maki_swipe_locked') !== 'false';
@@ -33,13 +42,23 @@
 
   let currentPdfDoc = null;
   let totalPages = 1;
-  let fitMode = 'page'; // 'page' (整页完整适配) | 'width' (适应屏宽)
+  let fitMode = 'page'; // 'page' | 'width'
   let currentScale = 1.0;
   let isRendering = false;
   let pageRenderingQueue = null;
   let slowWarningTimer = null;
   let toastTimer = null;
 
+  // Live Index Context
+  const data = window.MAKI_MATH_DATA || null;
+  let allQuestions = [];
+  let allLectures = [];
+  let paperPlaylist = [];
+  let currentPlaylistIdx = -1;
+  let currentStarKey = '';
+  let currentContextSubtitle = '';
+
+  // DOM Elements
   const viewportContainer = document.getElementById('canvas-viewport');
   const canvasStage = document.getElementById('canvas-stage');
   const canvas = document.getElementById('pdf-canvas');
@@ -57,11 +76,14 @@
   const btnModeToggle = document.getElementById('btn-mode-toggle');
   const btnSwipeLock = document.getElementById('btn-swipe-lock');
   const lockLabel = document.getElementById('lock-label');
+  const btnViewerStar = document.getElementById('btn-viewer-star');
   const zoomGroup = document.getElementById('zoom-group');
   const toastEl = document.getElementById('viewer-toast');
 
   const shuttleCapsule = document.getElementById('shuttle-capsule');
   const capsuleText = document.getElementById('capsule-text');
+  const btnPrevItem = document.getElementById('btn-prev-item');
+  const btnNextItem = document.getElementById('btn-next-item');
 
   const btnPrev = document.getElementById('btn-prev');
   const btnNext = document.getElementById('btn-next');
@@ -78,6 +100,213 @@
     toastTimer = setTimeout(() => {
       toastEl.classList.remove('show');
     }, 1800);
+  }
+
+  // Build sorted index tables from shared math_data.js
+  function initIndexData() {
+    if (!data) return;
+    if (Array.isArray(data.questions)) {
+      allQuestions = [...data.questions].sort((a, b) => a.doc2_page - b.doc2_page);
+    }
+    if (Array.isArray(data.lectures)) {
+      allLectures = [...data.lectures].sort((a, b) => a.doc1_page - b.doc1_page);
+    }
+    if (paperMode && paperYear && paperKey && allQuestions.length > 0) {
+      paperPlaylist = [];
+      allQuestions.forEach(q => {
+        const ref = (q.refs || []).find(r => r.year === paperYear && r.paper === paperKey);
+        if (ref) paperPlaylist.push({ q, num: ref.num });
+      });
+      paperPlaylist.sort((a, b) => a.num - b.num);
+      if (paperQNum !== null) {
+        currentPlaylistIdx = paperPlaylist.findIndex(item => item.num === paperQNum);
+      }
+    }
+  }
+
+  // Local Star Storage (shared with index app.js)
+  function getStarredSet() {
+    try {
+      const raw = localStorage.getItem(STAR_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr : []);
+    } catch (e) {
+      return new Set();
+    }
+  }
+
+  function updateStarButtonUI() {
+    if (!btnViewerStar) return;
+    if (!currentStarKey) {
+      btnViewerStar.style.display = 'none';
+      return;
+    }
+    btnViewerStar.style.display = 'inline-flex';
+    const starred = getStarredSet().has(currentStarKey);
+    btnViewerStar.classList.toggle('starred', starred);
+    btnViewerStar.textContent = starred ? '★' : '☆';
+  }
+
+  function toggleCurrentStar() {
+    if (!currentStarKey) return;
+    const set = getStarredSet();
+    let active;
+    if (set.has(currentStarKey)) {
+      set.delete(currentStarKey);
+      active = false;
+    } else {
+      set.add(currentStarKey);
+      active = true;
+    }
+    try {
+      localStorage.setItem(STAR_KEY, JSON.stringify([...set]));
+    } catch (e) {}
+    updateStarButtonUI();
+    showToast(active ? '已标星待复盘' : '已取消标星');
+  }
+
+  // Binary / linear search for the last item with page <= targetPage
+  function findActiveQuestion(pageNum) {
+    if (allQuestions.length === 0) return { item: null, idx: -1 };
+    let idx = 0;
+    for (let i = 0; i < allQuestions.length; i++) {
+      if (allQuestions[i].doc2_page <= pageNum) idx = i;
+      else break;
+    }
+    return { item: allQuestions[idx], idx };
+  }
+
+  function findActiveLecture(pageNum) {
+    if (allLectures.length === 0) return { item: null, idx: -1 };
+    let idx = 0;
+    for (let i = 0; i < allLectures.length; i++) {
+      if (allLectures[i].doc1_page <= pageNum) idx = i;
+      else break;
+    }
+    return { item: allLectures[idx], idx };
+  }
+
+  function replaceUrlState() {
+    let url = `viewer.html?book=${currentBook}&page=${currentPage}&ref_book=${refBook}&ref_page=${refPage}&title=${encodeURIComponent(docTitle)}`;
+    if (paperMode && paperYear && paperKey) {
+      url += `&mode=paper&year=${paperYear}&paper=${paperKey}`;
+      if (paperQNum !== null) url += `&qnum=${paperQNum}`;
+    }
+    try {
+      window.history.replaceState({}, '', url);
+    } catch (e) {}
+  }
+
+  // Sync topbar title, subtopic subtitle, shuttle target, star button, and prev/next item buttons
+  function syncContextForPage(pageNum, isInitialLoad) {
+    currentContextSubtitle = '';
+
+    if (currentBook === 'exercise') {
+      const { item: curQ, idx: qIdx } = findActiveQuestion(pageNum);
+      if (curQ) {
+        currentStarKey = 'q:' + curQ.code;
+
+        if (paperPlaylist.length > 0) {
+          const curItem = currentPlaylistIdx >= 0 ? paperPlaylist[currentPlaylistIdx] : null;
+          if (!curItem || curItem.q.code !== curQ.code) {
+            currentPlaylistIdx = paperPlaylist.findIndex(x => x.q.code === curQ.code);
+          }
+          if (currentPlaylistIdx >= 0) {
+            paperQNum = paperPlaylist[currentPlaylistIdx].num;
+            docTitle = `${paperYear}${PAPER_KEY_TO_CN[paperKey]}(${paperQNum}) ${curQ.title}`;
+          } else {
+            docTitle = `题${curQ.code} ${curQ.title}`;
+          }
+        } else if (!isInitialLoad || !docTitle) {
+          docTitle = `题${curQ.code} ${curQ.title}`;
+        }
+
+        if (!isInitialLoad || !hasExplicitRef) {
+          refBook = 'lecture';
+          refPage = curQ.doc1_page || 1;
+        }
+
+        if (btnPrevItem && btnNextItem) {
+          btnPrevItem.textContent = '‹ 上题';
+          btnNextItem.textContent = '下题 ›';
+          if (paperPlaylist.length > 0 && currentPlaylistIdx >= 0) {
+            btnPrevItem.disabled = currentPlaylistIdx <= 0;
+            btnNextItem.disabled = currentPlaylistIdx >= paperPlaylist.length - 1;
+          } else {
+            btnPrevItem.disabled = qIdx <= 0;
+            btnNextItem.disabled = qIdx < 0 || qIdx >= allQuestions.length - 1;
+          }
+        }
+      }
+    } else {
+      const { item: curLec, idx: lecIdx } = findActiveLecture(pageNum);
+      if (curLec) {
+        currentStarKey = 'l:' + curLec.id;
+
+        // Find current subtopic / toc heading inside this lecture
+        let curSub = null;
+        if (Array.isArray(curLec.subtopics) && curLec.subtopics.length > 0) {
+          curLec.subtopics.forEach(s => {
+            if (s.doc1_page <= pageNum) curSub = s;
+          });
+        }
+        let tocLabel = '';
+        if (Array.isArray(curLec.doc1_toc) && curLec.doc1_toc.length > 0) {
+          curLec.doc1_toc.forEach(([t, p]) => {
+            if (p <= pageNum) tocLabel = t;
+          });
+        }
+        currentContextSubtitle = tocLabel || (curSub ? curSub.title : '');
+
+        if (!isInitialLoad || !docTitle) {
+          docTitle = `${curLec.code} ${curLec.title}`;
+        }
+        if (!isInitialLoad || !hasExplicitRef) {
+          refBook = 'exercise';
+          refPage = (curSub && curSub.doc2_page) || curLec.doc2_page || 1;
+        }
+
+        if (btnPrevItem && btnNextItem) {
+          btnPrevItem.textContent = '‹ 上讲';
+          btnNextItem.textContent = '下讲 ›';
+          btnPrevItem.disabled = lecIdx <= 0;
+          btnNextItem.disabled = lecIdx < 0 || lecIdx >= allLectures.length - 1;
+        }
+      }
+    }
+
+    updateStarButtonUI();
+    updateHeader();
+    updateShuttleCapsule();
+    replaceUrlState();
+  }
+
+  function stepItem(delta) {
+    if (currentBook === 'exercise') {
+      if (paperPlaylist.length > 0 && currentPlaylistIdx >= 0) {
+        const nextIdx = currentPlaylistIdx + delta;
+        if (nextIdx < 0 || nextIdx >= paperPlaylist.length) return;
+        currentPlaylistIdx = nextIdx;
+        paperQNum = paperPlaylist[nextIdx].num;
+        goToPage(paperPlaylist[nextIdx].q.doc2_page);
+        return;
+      }
+      const { idx } = findActiveQuestion(currentPage);
+      if (idx < 0) return;
+      // Skip questions sharing exact same page if moving forward/backward when possible
+      let nextIdx = idx + delta;
+      while (nextIdx >= 0 && nextIdx < allQuestions.length && allQuestions[nextIdx].doc2_page === currentPage) {
+        nextIdx += delta;
+      }
+      if (nextIdx < 0 || nextIdx >= allQuestions.length) return;
+      goToPage(allQuestions[nextIdx].doc2_page);
+    } else {
+      const { idx } = findActiveLecture(currentPage);
+      if (idx < 0) return;
+      const nextIdx = idx + delta;
+      if (nextIdx < 0 || nextIdx >= allLectures.length) return;
+      goToPage(allLectures[nextIdx].doc1_page);
+    }
   }
 
   function checkInAppBrowser() {
@@ -114,20 +343,22 @@
   }
 
   async function init() {
+    initIndexData();
     bindEvents();
     checkInAppBrowser();
     updateModeDisplay();
     updateSwipeLockUI();
     updateZoomLabel();
+    syncContextForPage(currentPage, true);
 
     if (viewMode === 'native') {
-      renderNativeMode();
+      renderNativeMode(true);
     } else {
-      await loadDocument(currentBook, currentPage);
+      await loadDocument(currentBook, currentPage, true);
     }
   }
 
-  async function loadDocument(bookKey, targetPage) {
+  async function loadDocument(bookKey, targetPage, isInitialLoad = false) {
     showLoading(true, '正在加载原书...');
     startSlowTimer();
 
@@ -137,9 +368,13 @@
       }
 
       if (!pdfDocs[bookKey]) {
+        // Range chunked loading: opens target page immediately without waiting for the whole PDF
         const loadingTask = pdfjsLib.getDocument({
           url: pdfPaths[bookKey],
-          cMapPacked: true
+          cMapPacked: true,
+          disableAutoFetch: true,
+          disableStream: false,
+          rangeChunkSize: 262144
         });
 
         loadingTask.onProgress = function (progress) {
@@ -147,7 +382,7 @@
             const percent = Math.min(100, Math.round((progress.loaded / progress.total) * 100));
             const loadedMb = (progress.loaded / 1024 / 1024).toFixed(1);
             const totalMb = (progress.total / 1024 / 1024).toFixed(1);
-            if (loadingText) loadingText.textContent = `加载进度 ${percent}% (${loadedMb}/${totalMb}MB)`;
+            if (loadingText) loadingText.textContent = `缓冲中 ${percent}% (${loadedMb}/${totalMb}MB)`;
             if (progressBar) progressBar.style.width = percent + '%';
           } else if (progress.loaded > 0) {
             const loadedMb = (progress.loaded / 1024 / 1024).toFixed(1);
@@ -162,10 +397,8 @@
       totalPages = currentPdfDoc.numPages;
 
       totalPagesEl.textContent = `/ ${totalPages}`;
-      updateHeader();
-      updateShuttleCapsule();
-
       currentPage = Math.max(1, Math.min(targetPage, totalPages));
+      syncContextForPage(currentPage, isInitialLoad);
       clearSlowTimer();
       recordVisit();
       await renderPage(currentPage, true);
@@ -229,7 +462,8 @@
       }).promise;
 
       pageInput.value = pageNum;
-      pageInfoEl.textContent = `第 ${pageNum} / ${totalPages} 页`;
+      const subSuffix = currentContextSubtitle ? ` · ${currentContextSubtitle}` : '';
+      pageInfoEl.textContent = `第 ${pageNum} / ${totalPages} 页${subSuffix}`;
 
       if (btnNativeOpen) {
         btnNativeOpen.href = `${pdfPaths[currentBook]}#page=${pageNum}`;
@@ -270,7 +504,7 @@
     } catch (e) {}
   }
 
-  function renderNativeMode() {
+  function renderNativeMode(preserveRef = false) {
     showLoading(false);
     if (canvasStage) canvasStage.style.display = 'none';
     if (zoomGroup) zoomGroup.style.display = 'none';
@@ -278,15 +512,15 @@
       nativeFrame.style.display = 'block';
       nativeFrame.src = `${pdfPaths[currentBook]}#page=${currentPage}`;
     }
-    recordVisit();
 
-    totalPages = currentBook === 'lecture' ? 1105 : 1524;
+    totalPages = currentBook === 'lecture' ? (data && data.summary ? data.summary.doc1_total_pages : 1105) : (data && data.summary ? data.summary.doc2_total_pages : 1524);
     totalPagesEl.textContent = `/ ${totalPages}`;
     pageInput.value = currentPage;
-    pageInfoEl.textContent = `第 ${currentPage} 页 · 原生`;
+    syncContextForPage(currentPage, preserveRef);
+    recordVisit();
 
-    updateHeader();
-    updateShuttleCapsule();
+    const subSuffix = currentContextSubtitle ? ` · ${currentContextSubtitle}` : '';
+    pageInfoEl.textContent = `第 ${currentPage} 页 · 原生${subSuffix}`;
 
     if (btnNativeOpen) {
       btnNativeOpen.href = `${pdfPaths[currentBook]}#page=${currentPage}`;
@@ -307,7 +541,7 @@
       if (nativeFrame) nativeFrame.style.display = 'none';
       if (canvasStage) canvasStage.style.display = 'flex';
       if (zoomGroup) zoomGroup.style.display = 'flex';
-      loadDocument(currentBook, currentPage);
+      loadDocument(currentBook, currentPage, false);
       showToast('已切换高清模式');
     }
   }
@@ -353,9 +587,9 @@
   function updateShuttleCapsule() {
     if (!shuttleCapsule) return;
     if (currentBook === 'lecture') {
-      capsuleText.textContent = `跳转对应真题 P${refPage}`;
+      capsuleText.textContent = `跳转真题 P${refPage}`;
     } else {
-      capsuleText.textContent = `跳转对应讲义 P${refPage}`;
+      capsuleText.textContent = `跳转讲义 P${refPage}`;
     }
   }
 
@@ -366,16 +600,16 @@
     refPage = currentPage;
     currentBook = newBook;
     currentPage = newPage;
+    docTitle = '';
 
-    const newUrl = `viewer.html?book=${currentBook}&page=${currentPage}&ref_book=${refBook}&ref_page=${refPage}&title=${encodeURIComponent(docTitle)}`;
-    window.history.replaceState({}, '', newUrl);
+    replaceUrlState();
 
     if (viewMode === 'native') {
-      renderNativeMode();
+      renderNativeMode(true);
     } else {
       currentScale = 1.0;
       updateZoomLabel();
-      await loadDocument(currentBook, currentPage);
+      await loadDocument(currentBook, currentPage, true);
     }
   }
 
@@ -383,8 +617,9 @@
     const target = Math.max(1, Math.min(pageNum, totalPages));
     if (target === currentPage && viewMode === 'canvas') return;
     currentPage = target;
+    syncContextForPage(currentPage, false);
     if (viewMode === 'native') {
-      renderNativeMode();
+      renderNativeMode(false);
     } else {
       renderPage(currentPage, true);
     }
@@ -400,6 +635,9 @@
   function bindEvents() {
     if (shuttleCapsule) shuttleCapsule.addEventListener('click', switchShuttle);
     if (btnModeToggle) btnModeToggle.addEventListener('click', toggleViewMode);
+    if (btnViewerStar) btnViewerStar.addEventListener('click', toggleCurrentStar);
+    if (btnPrevItem) btnPrevItem.addEventListener('click', () => stepItem(-1));
+    if (btnNextItem) btnNextItem.addEventListener('click', () => stepItem(1));
 
     if (btnSwipeLock) {
       btnSwipeLock.addEventListener('click', () => {

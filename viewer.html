@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="theme-color" content="#111318">
   <title>Maki Math · 阅读器</title>
-  <link rel="stylesheet" href="css/viewer.css?v=5.1">
+  <link rel="stylesheet" href="css/viewer.css?v=6.0">
   <script src="lib/pdfjs/pdf.min.js"></script>
 </head>
 <body>
@@ -22,6 +22,7 @@
         </div>
       </div>
       <div class="topbar-right">
+        <button type="button" class="btn-tool btn-viewer-star" id="btn-viewer-star" title="标星待复盘">☆</button>
         <button type="button" class="btn-pill btn-lock active" id="btn-swipe-lock" title="防误触锁定：开启后仅按钮翻页，滑动不会误翻页">
           <span class="lock-dot"></span>
           <span id="lock-label">防误触</span>
@@ -55,9 +56,13 @@
 
     <!-- Bottom Thumb-Friendly Dock -->
     <footer class="viewer-bottom-dock" id="viewer-bottom-dock">
-      <button type="button" id="shuttle-capsule" class="shuttle-capsule">
-        <span id="capsule-text" class="capsule-text">跳转对应真题/讲义</span>
-      </button>
+      <div class="shuttle-row">
+        <button type="button" class="dock-btn shuttle-step-btn" id="btn-prev-item" aria-label="上一题或上一讲">‹ 上题</button>
+        <button type="button" id="shuttle-capsule" class="shuttle-capsule">
+          <span id="capsule-text" class="capsule-text">跳转对应真题/讲义</span>
+        </button>
+        <button type="button" class="dock-btn shuttle-step-btn" id="btn-next-item" aria-label="下一题或下一讲">下题 ›</button>
+      </div>
 
       <div class="bottom-control-bar">
         <div class="nav-group">
@@ -78,6 +83,7 @@
     </footer>
   </div>
 
-  <script src="js/viewer.js?v=5.1"></script>
+  <script src="data/math_data.js?v=6.0"></script>
+  <script src="js/viewer.js?v=6.0"></script>
 </body>
 </html>

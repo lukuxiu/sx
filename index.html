@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#ffffff">
   <title>Maki Math · 考研数学索引</title>
-  <link rel="stylesheet" href="css/style.css?v=5.0">
+  <link rel="stylesheet" href="css/style.css?v=6.0">
 </head>
 <body>
   <!-- Minimal Sticky Header -->
@@ -75,8 +75,9 @@
     <div class="toolbar-bar">
       <div class="segmented-control" role="tablist" aria-label="资料视角">
         <button type="button" class="seg-btn chip-view active" data-view="all">全部</button>
-        <button type="button" class="seg-btn chip-view" data-view="lecture">大串讲</button>
+        <button type="button" class="seg-btn chip-view" data-view="lecture">讲义</button>
         <button type="button" class="seg-btn chip-view" data-view="exercise">真题</button>
+        <button type="button" class="seg-btn chip-view" data-view="paper">套卷</button>
       </div>
 
       <div class="toolbar-right">
@@ -95,11 +96,23 @@
 
     <!-- Expandable Tag Filters (Hidden by default to keep UI clean) -->
     <div class="tag-filter-drawer" id="tag-filter-drawer">
-      <button type="button" class="tag-pill chip-tag active" data-tag="all">全部考点</button>
-      <button type="button" class="tag-pill chip-tag" data-tag="top_diff">难度榜 TOP12</button>
-      <button type="button" class="tag-pill chip-tag" data-tag="key">重点讲</button>
-      <button type="button" class="tag-pill chip-tag" data-tag="zero">零命题</button>
-      <button type="button" class="tag-pill chip-tag" data-tag="math1_only">仅数一</button>
+      <div class="drawer-row">
+        <button type="button" class="tag-pill chip-tag active" data-tag="all">全部考点</button>
+        <button type="button" class="tag-pill chip-tag" data-tag="top_diff">难度榜 TOP12</button>
+        <button type="button" class="tag-pill chip-tag" data-tag="key">重点讲</button>
+        <button type="button" class="tag-pill chip-tag" data-tag="zero">零命题</button>
+        <button type="button" class="tag-pill chip-tag" data-tag="math1_only">仅数一</button>
+      </div>
+      <div class="drawer-subrow">
+        <div class="drawer-sub-left">
+          <button type="button" class="tag-pill" id="btn-filter-hard">4–5星难题</button>
+          <button type="button" class="tag-pill" id="btn-filter-starred">已标星 (0)</button>
+        </div>
+        <div class="drawer-sub-right">
+          <button type="button" class="text-action-btn" id="btn-export-stars" title="导出已标星备份">导出</button>
+          <button type="button" class="text-action-btn" id="btn-import-stars" title="导入已标星备份">导入</button>
+        </div>
+      </div>
     </div>
 
     <!-- Subtle In-App Browser Tip (Only shown in WeChat/QQ) -->
@@ -111,6 +124,9 @@
       <div class="recent-flow" id="recent-flow"></div>
       <button type="button" class="recent-clear" id="recent-clear">清空</button>
     </section>
+
+    <!-- Exam Paper View (按年份套卷视图) -->
+    <section id="paper-view-area" class="paper-view-area" style="display: none;"></section>
 
     <!-- Secondary Section Blocks Grid -->
     <section id="section-blocks-area" class="section-blocks-area"></section>
@@ -124,7 +140,7 @@
     <div id="search-results" class="search-results-section"></div>
   </main>
 
-  <script src="data/math_data.js?v=5.0"></script>
-  <script src="js/app.js?v=5.0"></script>
+  <script src="data/math_data.js?v=6.0"></script>
+  <script src="js/app.js?v=6.0"></script>
 </body>
 </html>
